@@ -17,6 +17,7 @@
     "./ai/hash": "./src/ai/hash.ts",
     "./ai/scanner": "./src/ai/scanner.ts",
     "./testgen": "./src/testgen/index.ts",
+    "./testgen/gaps": "./src/testgen/gaps.ts",
     "./source-archive": "./src/source-archive.ts"
   },
   "devDependencies": {

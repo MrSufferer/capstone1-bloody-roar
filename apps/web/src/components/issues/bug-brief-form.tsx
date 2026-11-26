@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { briefGaps, type BugBrief, type ClarifyQuestion } from "@bloody-roar/shared/testgen";
+import { briefGaps } from "@bloody-roar/shared/testgen/gaps";
+import type { BugBrief, ClarifyQuestion } from "@bloody-roar/shared/testgen";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { graphqlRequest } from "@/lib/graphql-client";
