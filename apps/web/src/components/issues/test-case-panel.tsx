@@ -4,13 +4,15 @@ import { useToastState } from "@/lib/toast";
 import { useEffect, useState } from "react";
 import { Check, Pencil, Sparkles, X } from "lucide-react";
 import { graphqlRequest, GraphQLRequestError } from "@/lib/graphql-client";
+import { baseVerified } from "@bloody-roar/shared/test-verdict";
 import { Button } from "@/components/ui/button";
 
 type TestCase = {
   testCode?: string | null;
   testFilePath?: string | null;
-  expectBaseFail?: boolean;
-  baseStatus?: string | null;
+  expectBaseFail: boolean;
+  baseStatus: string | null;
+  baseFailureKind: string | null;
   id: string;
   title: string;
   description: string;
@@ -26,10 +28,10 @@ type TestCase = {
 
 type TestCaseDraft = Pick<TestCase, "title" | "description" | "given" | "when" | "isEdgeCase" | "priority"> & { then: string };
 
-const TEST_CASES_QUERY = `query TaskTestCases($issueId: String!) { testCases(issueId: $issueId) { id title description given when bddThen: then isEdgeCase priority source isApproved clientNotes testCode testFilePath expectBaseFail baseStatus } }`;
-const GENERATE_TEST_CASES = `mutation GenerateTestCases($issueId: String!) { generateTestCases(issueId: $issueId) { id title description given when bddThen: then isEdgeCase priority source isApproved clientNotes testCode testFilePath expectBaseFail baseStatus } }`;
-const UPDATE_TEST_CASE = `mutation UpdateTestCase($input: UpdateTestCaseInput!) { updateTestCase(input: $input) { id title description given when bddThen: then isEdgeCase priority source isApproved clientNotes testCode testFilePath expectBaseFail baseStatus } }`;
-const CREATE_TEST_CASE = `mutation CreateTestCase($input: CreateTestCaseInput!) { createTestCase(input: $input) { id title description given when bddThen: then isEdgeCase priority source isApproved clientNotes testCode testFilePath expectBaseFail baseStatus } }`;
+const TEST_CASES_QUERY = `query TaskTestCases($issueId: String!) { testCases(issueId: $issueId) { id title description given when bddThen: then isEdgeCase priority source isApproved clientNotes testCode testFilePath expectBaseFail baseStatus baseFailureKind } }`;
+const GENERATE_TEST_CASES = `mutation GenerateTestCases($issueId: String!) { generateTestCases(issueId: $issueId) { id title description given when bddThen: then isEdgeCase priority source isApproved clientNotes testCode testFilePath expectBaseFail baseStatus baseFailureKind } }`;
+const UPDATE_TEST_CASE = `mutation UpdateTestCase($input: UpdateTestCaseInput!) { updateTestCase(input: $input) { id title description given when bddThen: then isEdgeCase priority source isApproved clientNotes testCode testFilePath expectBaseFail baseStatus baseFailureKind } }`;
+const CREATE_TEST_CASE = `mutation CreateTestCase($input: CreateTestCaseInput!) { createTestCase(input: $input) { id title description given when bddThen: then isEdgeCase priority source isApproved clientNotes testCode testFilePath expectBaseFail baseStatus baseFailureKind } }`;
 const DELETE_TEST_CASE = `mutation DeleteTestCase($id: ID!) { deleteTestCase(id: $id) }`;
 const emptyDraft: TestCaseDraft = { title: "", description: "", given: "", when: "", then: "", priority: "NORMAL", isEdgeCase: false };
 const fieldClass = "w-full rounded-md border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-2.5 py-2 text-xs leading-5 outline-none focus:border-[hsl(var(--primary)/0.5)]";
@@ -66,7 +68,7 @@ export function TestCasePanel({ issueId, owner, issueStatus, onExecutableChange 
     return () => clearInterval(timer);
   }, [issueId, testCases]);
   const rerun = async () => {
-    try { await graphqlRequest(`mutation BaseCheck($id: ID!) { rerunBaseCheck(issueId: $id) { id } }`, { id: issueId }); setTestCases((cases) => cases.map((c) => c.testCode ? { ...c, baseStatus: null } : c)); }
+    try { await graphqlRequest(`mutation BaseCheck($id: ID!) { rerunBaseCheck(issueId: $id) { id } }`, { id: issueId }); setTestCases((cases) => cases.map((c) => c.testCode ? { ...c, baseStatus: null, baseFailureKind: null } : c)); }
     catch (e) { setError(e instanceof Error ? e.message : "Could not queue base check"); }
   };
   const saveCode = async (testCase: TestCase) => {
@@ -155,10 +157,10 @@ export function TestCasePanel({ issueId, owner, issueStatus, onExecutableChange 
               <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-semibold">{testCase.title}</h3><span className="rounded-full bg-[hsl(var(--background-secondary))] px-2 py-0.5 text-[10px] text-[hsl(var(--foreground-muted))]">{testCase.priority.toLowerCase()}{testCase.isEdgeCase ? " · edge case" : ""}</span><span className={`rounded-full px-2 py-0.5 text-[10px] ${testCase.isApproved ? "bg-[var(--ok-bg)] text-[var(--ok)]" : "bg-[var(--warn-bg)] text-[var(--warn)]"}`}>{testCase.isApproved ? "Approved" : "Draft"}</span></div>
                 {!editing && <p className="mt-1 text-xs leading-5 text-[hsl(var(--foreground-muted))]">{testCase.description}</p>}
               </div>
-              {owner && issueStatus === "OPEN" && !editing && <div className="flex shrink-0 gap-1"><Button type="button" size="sm" variant="ghost" aria-label={`Edit ${testCase.title}`} onClick={() => { setEditingId(testCase.id); setDraft({ title: testCase.title, description: testCase.description, given: testCase.given, when: testCase.when, then: testCase.bddThen, isEdgeCase: testCase.isEdgeCase, priority: testCase.priority }); }}><Pencil className="h-3.5 w-3.5" /></Button><Button type="button" size="sm" variant="ghost" disabled={savingId === testCase.id} onClick={() => void remove(testCase.id)}>Delete</Button>{!testCase.isApproved && <Button type="button" size="sm" variant="outline" disabled={savingId === testCase.id || Boolean(testCase.testCode && testCase.baseStatus !== (testCase.expectBaseFail ? "failed" : "passed"))} title={testCase.testCode && testCase.baseStatus !== (testCase.expectBaseFail ? "failed" : "passed") ? "Base verification required before approval" : undefined} onClick={() => void approve(testCase)}><Check className="mr-1 h-3.5 w-3.5" />Approve</Button>}</div>}
+              {owner && issueStatus === "OPEN" && !editing && <div className="flex shrink-0 gap-1"><Button type="button" size="sm" variant="ghost" aria-label={`Edit ${testCase.title}`} onClick={() => { setEditingId(testCase.id); setDraft({ title: testCase.title, description: testCase.description, given: testCase.given, when: testCase.when, then: testCase.bddThen, isEdgeCase: testCase.isEdgeCase, priority: testCase.priority }); }}><Pencil className="h-3.5 w-3.5" /></Button><Button type="button" size="sm" variant="ghost" disabled={savingId === testCase.id} onClick={() => void remove(testCase.id)}>Delete</Button>{!testCase.isApproved && <Button type="button" size="sm" variant="outline" disabled={savingId === testCase.id || Boolean(testCase.testCode && !baseVerified(testCase))} title={testCase.testCode && !baseVerified(testCase) ? (testCase.expectBaseFail && testCase.baseFailureKind ? `Fails for the wrong reason: ${testCase.baseFailureKind}` : "Base verification required before approval") : undefined} onClick={() => void approve(testCase)}><Check className="mr-1 h-3.5 w-3.5" />Approve</Button>}</div>}
             </div>
 
-            {testCase.testCode && <details className="my-3 rounded border border-[var(--line)] p-3"><summary>Executable test · base: {testCase.baseStatus ?? "not verified"} · expected: {testCase.expectBaseFail ? "failed" : "passed"}</summary>
+            {testCase.testCode && <details className="my-3 rounded border border-[var(--line)] p-3"><summary>Executable test · base: {testCase.baseStatus ?? "not verified"}{testCase.baseFailureKind && ` (${testCase.baseFailureKind})`} · expected: {testCase.expectBaseFail ? "failed" : "passed"}</summary>
               {owner && issueStatus === "OPEN" ? <div className="mt-2 space-y-2">
                 <input aria-label={`Test path ${testCase.title}`} className={fieldClass} value={codeDrafts[testCase.id]?.path ?? testCase.testFilePath ?? ""} onChange={(e) => setCodeDrafts((d) => ({ ...d, [testCase.id]: { code: d[testCase.id]?.code ?? testCase.testCode!, path: e.target.value, expectBaseFail: d[testCase.id]?.expectBaseFail ?? testCase.expectBaseFail ?? true } }))} />
                 <textarea aria-label={`Test code ${testCase.title}`} rows={12} className={`${fieldClass} font-mono`} value={codeDrafts[testCase.id]?.code ?? testCase.testCode} onChange={(e) => setCodeDrafts((d) => ({ ...d, [testCase.id]: { code: e.target.value, path: d[testCase.id]?.path ?? testCase.testFilePath!, expectBaseFail: d[testCase.id]?.expectBaseFail ?? testCase.expectBaseFail ?? true } }))} />

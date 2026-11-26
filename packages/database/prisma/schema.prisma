@@ -535,6 +535,7 @@ model TestCase {
   testCode String?
   expectBaseFail Boolean @default(true)
   baseStatus String?
+  baseFailureKind String?
   id          String  @id @default(cuid())
   title       String
   description String

@@ -11,7 +11,8 @@
     "./money": "./src/money.ts",
     "./chain-guard": "./src/chain-guard.ts",
     "./source-privacy": "./src/source-privacy.ts",
-    "./test-runner": "./src/test-runner.ts"
+    "./test-runner": "./src/test-runner.ts",
+    "./test-verdict": "./src/test-verdict.ts"
   },
   "devDependencies": {
     "typescript": "^5.5.2"

@@ -9,12 +9,18 @@ import { validTestPath } from "@bloody-roar/shared/test-runner";
 import { command } from "./command";
 
 export type CaseResult = { testCaseId: string; status: "passed" | "failed" | "skipped"; message?: string };
-export function parseVitest(text: string): CaseResult[] {
-  const report = JSON.parse(text) as { testResults?: Array<{ assertionResults?: Array<{ fullName?: string; title?: string; status: string; failureMessages?: string[] }> }> };
-  return (report.testResults ?? []).flatMap((suite) => (suite.assertionResults ?? []).flatMap((test) => {
-    const id = (test.fullName ?? test.title ?? "").match(/\[TC:([^\]]+)\]/)?.[1];
-    return id ? [{ testCaseId: id, status: test.status === "passed" ? "passed" as const : test.status === "pending" || test.status === "skipped" ? "skipped" as const : "failed" as const, message: (test.failureMessages ?? []).join("\n").slice(0, 2000) }] : [];
-  }));
+export function parseVitest(text: string, files: { id: string; path: string }[] = []): CaseResult[] {
+  const report = JSON.parse(text) as { testResults?: Array<{ name?: string; message?: string; assertionResults?: Array<{ fullName?: string; title?: string; status: string; failureMessages?: string[] }> }> };
+  return (report.testResults ?? []).flatMap((suite) => {
+    const file = files.find((f) => suite.name === `/work/${f.path}`);
+    if (file && suite.message && !suite.assertionResults?.length) {
+      return [{ testCaseId: file.id, status: "failed", message: suite.message.slice(0, 2000) }];
+    }
+    return (suite.assertionResults ?? []).flatMap((test) => {
+      const id = (test.fullName ?? test.title ?? "").match(/\[TC:([^\]]+)\]/)?.[1];
+      return id ? [{ testCaseId: id, status: test.status === "passed" ? "passed" : test.status === "pending" || test.status === "skipped" ? "skipped" : "failed", message: (test.failureMessages ?? []).join("\n").slice(0, 2000) }] : [];
+    });
+  });
 }
 export function completeResults(ids: string[], results: CaseResult[]): CaseResult[] {
   return ids.map((id) => {
@@ -27,16 +33,19 @@ export async function extractArchive(archive: string, destination: string) {
   const result = await command(["python3", archiveScript, archive, destination], destination);
   if (result.code) throw new Error(result.log || "Invalid archive");
 }
-export async function parseJunit(file: string): Promise<CaseResult[]> {
+export async function parseJunit(file: string, files: { id: string; path: string }[] = []): Promise<CaseResult[]> {
   const result = await command(["python3", "-c", `import json,re,sys,xml.etree.ElementTree as E
 r=[]
+paths={f["path"].removesuffix(".py").replace("/", "."): f["id"] for f in json.loads(sys.argv[2])}
 for t in E.parse(sys.argv[1]).iter('testcase'):
  m=re.search(r'\\[TC:([^\\]]+)\\]',t.get('name',''))
- if m is not None:
+ collection=t.find('error')
+ case_id=m.group(1) if m else paths.get(t.get('name','')) if collection is not None and collection.get('message')=='collection failure' else None
+ if case_id is not None:
   bad=t.find('failure')
   if bad is None: bad=t.find('error')
-  r.append(dict(testCaseId=m.group(1),status='failed' if bad is not None else 'skipped' if t.find('skipped') is not None else 'passed',message=(''.join(bad.itertext())[:2000] if bad is not None else '')))
-print(json.dumps(r))`, file], path.dirname(file));
+  r.append(dict(testCaseId=case_id,status='failed' if bad is not None else 'skipped' if t.find('skipped') is not None else 'passed',message=(''.join(bad.itertext())[:2000] if bad is not None else '')))
+print(json.dumps(r))`, file, JSON.stringify(files)], path.dirname(file));
   if (result.code) throw new Error("Invalid JUnit report");
   return JSON.parse(result.log) as CaseResult[];
 }
@@ -131,7 +140,7 @@ export async function runInSandbox(input: { snapshotPath: string; patchPath?: st
     const stat = await lstat(report);
     if (!stat.isFile() || stat.size > 2_000_000) throw new Error("Invalid or oversized test report");
     const text = await readFile(report, "utf8");
-    const parsed = input.framework === "VITEST" ? parseVitest(text) : await parseJunit(report);
+    const parsed = input.framework === "VITEST" ? parseVitest(text, input.files) : await parseJunit(report, input.files);
     if (input.framework === "VITEST") {
       const suites = (JSON.parse(text) as { testResults?: Array<{ message?: string }> }).testResults ?? [];
       for (const suite of suites) if (suite.message) log = (log + "\n" + suite.message).slice(-20_000);

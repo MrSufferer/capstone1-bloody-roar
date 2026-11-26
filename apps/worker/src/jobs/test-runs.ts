@@ -4,6 +4,7 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import { createNotificationIdempotent } from "@bloody-roar/database";
 import { executableCases, submissionPatch, testBundleSha256 } from "@bloody-roar/shared/test-runner";
+import { classifyFailure } from "@bloody-roar/shared/test-verdict";
 import { sensitiveSourceFile } from "@bloody-roar/shared/source-privacy";
 import { readAttachment } from "../storage";
 import { runInSandbox } from "../runner/sandbox";
@@ -55,8 +56,12 @@ export const testRunsJob: Job = {
         if (!changed.count) return;
         if (run.kind === "BASE_CHECK") {
           for (const item of cases) {
-            const status = result.status === "error" || result.status === "timeout" ? null : result.results.find((r) => r.testCaseId === item.id && r.message !== "No result")?.status ?? null;
-            await tx.testCase.update({ where: { id: item.id }, data: { baseStatus: status } });
+            const verdict = result.results.find((r) => r.testCaseId === item.id);
+            const status = result.status === "error" || result.status === "timeout" ? null : verdict?.status ?? null;
+            await tx.testCase.update({ where: { id: item.id }, data: {
+              baseStatus: status,
+              baseFailureKind: status === "failed" ? classifyFailure(verdict?.message) : null,
+            } });
           }
         }
         const issue = await tx.issue.findUniqueOrThrow({ where: { id: run.issueId }, select: { clientId: true, developerId: true } });

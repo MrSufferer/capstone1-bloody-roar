@@ -7,6 +7,7 @@ import { requireAdmin, requireAuth } from "../../context";
 import { gqlError, parseOrThrow } from "../../errors";
 import { completeAI } from "../../../ai/model-router";
 import { scanAndMask } from "../../../ai/guard/scanner";
+import { baseVerified } from "@bloody-roar/shared/test-verdict";
 import { validTestPath } from "@bloody-roar/shared/test-runner";
 import { queueBaseCheck } from "../../../lib/test-runs";
 import { aiRateLimit } from "../../../lib/rate-limit";
@@ -33,6 +34,7 @@ export const TestCaseRef = builder.objectRef<GraphQLTestCase>("TestCase").implem
     testFilePath: t.exposeString("testFilePath", { nullable: true }),
     expectBaseFail: t.exposeBoolean("expectBaseFail"),
     baseStatus: t.exposeString("baseStatus", { nullable: true }),
+    baseFailureKind: t.exposeString("baseFailureKind", { nullable: true }),
     clientNotes: t.exposeString("clientNotes", { nullable: true }),
     issueId: t.exposeString("issueId"),
     createdAt: t.string({ resolve: (testCase) => testCase.createdAt.toISOString() }),
@@ -288,10 +290,13 @@ builder.mutationField("updateTestCase", (t) =>
         const changes = Object.fromEntries(Object.entries(input).filter(([key]) => key !== "id"));
         const editsCriteria = ["title", "description", "given", "when", "then", "priority", "isEdgeCase", "testCode", "testFilePath", "expectBaseFail"].some((key) => key in input);
         const codeChanged = ["testCode", "testFilePath", "expectBaseFail"].some((key) => key in input);
-        if ((input.testCode ?? testCase.testCode) && input.isApproved && (codeChanged || testCase.baseStatus !== ((input.expectBaseFail ?? testCase.expectBaseFail) ? "failed" : "passed"))) throw gqlError("Verify this test on the base source before approving it", "TEST_NOT_VERIFIED");
+        if ((input.testCode ?? testCase.testCode) && input.isApproved && (codeChanged || !baseVerified(testCase))) {
+          const kind = !codeChanged && testCase.expectBaseFail ? testCase.baseFailureKind : null;
+          throw gqlError(kind ? `This test must fail on the base source because of an assertion, not because of ${kind}. Fix the test and re-run the base check.` : "Verify this test on the base source before approving it", "TEST_NOT_VERIFIED");
+        }
         const approved = input.isApproved ?? (editsCriteria ? false : testCase.isApproved);
         const termsChanged = approved !== testCase.isApproved || (testCase.isApproved && editsCriteria);
-        const updated = await tx.testCase.update({ where: { id: testCase.id }, data: { ...changes, isApproved: approved, ...(codeChanged ? { baseStatus: null } : {}) } as Prisma.TestCaseUpdateInput });
+        const updated = await tx.testCase.update({ where: { id: testCase.id }, data: { ...changes, isApproved: approved, ...(codeChanged ? { baseStatus: null, baseFailureKind: null } : {}) } as Prisma.TestCaseUpdateInput });
         if (termsChanged) await tx.issue.update({ where: { id: initial.issueId }, data: { termsVersion: { increment: 1 } } });
         if (codeChanged && updated.testCode) await queueBaseCheck(tx, initial.issueId);
         return updated;
