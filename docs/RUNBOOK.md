@@ -70,7 +70,7 @@ Thiết lập `AI_HASH_KEY` cho audit ở production. Có thể cấu hình
 Trước khi bật `TEST_RUNNER_ENABLED=true` trên worker:
 
 ```bash
-docker build -t bloodyroar-test-runner:1 -f apps/worker/runner/Dockerfile apps/worker/runner
+docker build -t bloodyroar-test-runner:2 -f apps/worker/runner/Dockerfile apps/worker/runner
 docker pull python:3.12-slim
 bun run --cwd packages/database db:migrate:prod
 bun run --cwd packages/database db:backfill:conversations

@@ -204,3 +204,32 @@ test.skipIf(!process.env.DOCKER_TESTS)("pytest uses snapshot setup.cfg even when
     expect(result.results).toMatchObject([{ testCaseId: "safe", status: "passed" }]);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 300_000);
+
+test.skipIf(!process.env.DOCKER_TESTS)("dependency cache is reused and stays isolated from tests", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "br-deps-"));
+  try {
+    const source = path.join(root, "source");
+    await mkdir(source);
+    await writeFile(path.join(source, "package.json"), JSON.stringify({ type: "module", devDependencies: { vitest: "2.1.9" } }));
+    const snapshotPath = path.join(root, "source.tar.gz");
+    expect((await command(["tar", "czf", snapshotPath, "-C", source, "."], root)).code).toBe(0);
+    const cacheDir = path.join(root, "deps-cache", `${"a".repeat(64)}-VITEST-runner2`);
+    const input = { snapshotPath, framework: "VITEST" as const, installCommand: "", cacheDir, files: [{
+      id: "isolated", path: "__bloodyroar__/isolation.test.ts",
+      code: 'import { existsSync, writeFileSync } from "node:fs"; import {test,expect} from "vitest"; test("[TC:isolated] clean install",()=>{ expect(existsSync("node_modules/x.txt")).toBe(false); writeFileSync("node_modules/x.txt", "only this run"); });',
+    }] };
+    const start = performance.now();
+    const first = await runInSandbox(input);
+    const firstMs = Math.round(performance.now() - start);
+    const again = performance.now();
+    const second = await runInSandbox(input);
+    console.log(JSON.stringify({ dependencyCacheColdMs: firstMs, dependencyCacheWarmMs: Math.round(performance.now() - again) }));
+    expect(first.status, first.log).toBe("passed");
+    expect(second.status, second.log).toBe("passed");
+    expect(first.log).toContain("bun install");
+    expect(second.log).not.toContain("bun install");
+    expect(await readFile(path.join(cacheDir, "package.json"), "utf8")).toContain("vitest");
+    expect(await Bun.file(path.join(cacheDir, "node_modules/x.txt")).exists()).toBe(false);
+    expect(await Bun.file(path.join(cacheDir, input.files[0]!.path)).exists()).toBe(false);
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 300_000);

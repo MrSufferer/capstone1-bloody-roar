@@ -7,7 +7,7 @@ import { executableCases, submissionPatch, testBundleSha256 } from "@bloody-roar
 import { classifyFailure } from "@bloody-roar/shared/test-verdict";
 import { sensitiveSourceFile } from "@bloody-roar/shared/source-privacy";
 import { readAttachment } from "../storage";
-import { runInSandbox } from "../runner/sandbox";
+import { dependencyCacheDir, runInSandbox } from "../runner/sandbox";
 import { notifyNotificationCreated } from "../indexer/notify";
 import type { Job } from "../runtime/scheduler";
 
@@ -46,7 +46,7 @@ export const testRunsJob: Job = {
         }
         patchPath = path.join(temp, "submission.patch"); await writeFile(patchPath, bytes);
       }
-      const result = await runInSandbox({ snapshotPath: source.storagePath, ...(patchPath ? { patchPath } : {}), files: cases.map((c) => ({ id: c.id, path: c.testFilePath ?? "", code: c.testCode! })), framework: source.framework, installCommand: source.installCommand ?? "" });
+      const result = await runInSandbox({ snapshotPath: source.storagePath, ...(patchPath ? { patchPath } : { cacheDir: dependencyCacheDir(config.snapshotDir, source.sha256!, source.framework) }), files: cases.map((c) => ({ id: c.id, path: c.testFilePath ?? "", code: c.testCode! })), framework: source.framework, installCommand: source.installCommand ?? "" });
       await db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM issues WHERE id = ${run.issueId} FOR UPDATE`;
         const currentSource = await tx.sourceSnapshot.findUnique({ where: { issueId: run.issueId } });

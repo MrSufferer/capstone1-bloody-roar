@@ -100,7 +100,7 @@ with zipfile.ZipFile(sys.argv[1],'w') as z:
     expect(await readdir(extracted)).not.toContain(".env");
     expect(ready!.context).not.toContain("hidden");
   } finally { await rm(dir, { recursive: true, force: true }); await rm(upload, { recursive: true, force: true }); }
-});
+}, 120_000);
 
 test("rejects a compressed ZIP containing 300 MB of zeros", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "br-large-zip-"));

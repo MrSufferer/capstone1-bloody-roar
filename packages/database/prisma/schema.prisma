@@ -1042,6 +1042,7 @@ model SourceSnapshot {
   sha256 String?
   context String?
   fileTree Json?
+  skeleton Json?
   status SourceSnapshotStatus @default(PENDING)
   processingToken String?
   attempts Int @default(0)
