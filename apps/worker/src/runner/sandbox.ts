@@ -29,8 +29,8 @@ export function completeResults(ids: string[], results: CaseResult[]): CaseResul
   });
 }
 const archiveScript = fileURLToPath(new URL("./archive.py", import.meta.url));
-export async function extractArchive(archive: string, destination: string) {
-  const result = await command(["python3", archiveScript, archive, destination], destination);
+export async function extractArchive(archive: string, destination: string, timeoutMs?: number) {
+  const result = await command(["python3", archiveScript, archive, destination], destination, timeoutMs);
   if (result.code) throw new Error(result.log || "Invalid archive");
 }
 export async function parseJunit(file: string, files: { id: string; path: string }[] = []): Promise<CaseResult[]> {
@@ -68,13 +68,13 @@ async function docker(work: string, framework: SandboxSource["framework"], scrip
   }
 }
 
-async function copyDirectory(source: string, destination: string) {
+async function copyDirectory(source: string, destination: string, timeout = 300_000) {
   const options = ["cp", "-a"];
   if (process.platform === "linux") {
-    const copy = await command([...options, "--reflink=auto", `${source}/.`, destination], destination, 300_000);
+    const copy = await command([...options, "--reflink=auto", `${source}/.`, destination], destination, timeout);
     if (!copy.code) return;
   }
-  const copy = await command([...options, `${source}/.`, destination], destination, 300_000);
+  const copy = await command([...options, `${source}/.`, destination], destination, timeout);
   if (copy.code) throw new Error(copy.log || "Dependency cache copy failed");
 }
 
@@ -83,12 +83,12 @@ async function touchCache(cacheDir: string) {
   await utimes(cacheDir, now, now).catch(() => undefined);
 }
 
-async function publishCache(work: string, cacheDir: string) {
+async function publishCache(work: string, cacheDir: string, timeout?: number) {
   const parent = path.dirname(cacheDir);
   await mkdir(parent, { recursive: true });
   const staging = await mkdtemp(`${cacheDir}.tmp-`);
   try {
-    await copyDirectory(work, staging);
+    await copyDirectory(work, staging, timeout);
     await rename(staging, cacheDir).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "EEXIST" && error.code !== "ENOTEMPTY") throw error;
     });
@@ -127,9 +127,10 @@ export async function prepareDependencies({ snapshotPath, framework, cacheDir }:
   }
 }
 
-export async function runInSandbox(input: SandboxSource & { patchPath?: string; files: { id: string; path: string; code: string }[]; installCommand: string; timeoutMs?: number }) {
+export async function runInSandbox(input: SandboxSource & { patchPath?: string; files: { id: string; path: string; code: string }[]; installCommand: string; timeoutMs?: number; deadlineMs?: number }) {
   const root = await mkdtemp(path.join(tmpdir(), "br-run-")), work = path.join(root, "work");
   const cacheDir = input.patchPath ? undefined : input.cacheDir;
+  const remaining = (limit: number) => Math.min(limit, Math.max(1, (input.deadlineMs ?? Infinity) - Date.now()));
   let log = "";
   const finish = (status: "passed" | "failed" | "error" | "timeout", results: CaseResult[] = []) => ({ status, results, log: log.slice(-20_000) });
   try {
@@ -138,7 +139,7 @@ export async function runInSandbox(input: SandboxSource & { patchPath?: string; 
     let cached = false;
     if (cacheDir && await lstat(cacheDir).then((stat) => stat.isDirectory(), () => false)) {
       try {
-        await copyDirectory(cacheDir, work);
+        await copyDirectory(cacheDir, work, remaining(300_000));
         await touchCache(cacheDir);
         cached = true;
       } catch {
@@ -146,7 +147,7 @@ export async function runInSandbox(input: SandboxSource & { patchPath?: string; 
         await mkdir(work);
       }
     }
-    if (!cached) await extractArchive(input.snapshotPath, work);
+    if (!cached) await extractArchive(input.snapshotPath, work, remaining(120_000));
     let pytestConfig: { name: string; content: string } | undefined;
     if (input.framework === "PYTEST") {
       for (const name of ["pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg"]) {
@@ -185,10 +186,10 @@ export async function runInSandbox(input: SandboxSource & { patchPath?: string; 
     }
     await rm(path.join(work, "__bloodyroar__"), { recursive: true, force: true });
     if (!cached) {
-      const installed = await installDependencies(work, input.framework);
+      const installed = await installDependencies(work, input.framework, remaining(300_000));
       log = (log + installed.log).slice(-20_000);
       if (installed.code) return finish(installed.timedOut ? "timeout" : "error");
-      if (cacheDir) await publishCache(work, cacheDir).catch(() => undefined);
+      if (cacheDir) await publishCache(work, cacheDir, remaining(300_000)).catch(() => undefined);
     }
     for (const file of input.files) {
       let current = work;
@@ -217,7 +218,7 @@ export async function runInSandbox(input: SandboxSource & { patchPath?: string; 
       await writeFile(path.join(work, testConfig), pytestConfig?.content ?? "[pytest]\n");
     }
     const testPaths = input.files.map((file) => `'${file.path.replaceAll("'", "'\\''")}'`).join(" ");
-    const result = await docker(work, input.framework, input.framework === "VITEST" ? `node node_modules/vitest/vitest.mjs run --config .br-vitest.config.mjs ${testPaths} --reporter=json --outputFile=/work/.br-results.json` : `python -m pytest -c ${testConfig} --rootdir=/work -p no:cacheprovider ${testPaths} --junitxml=/work/.br-results.xml -q`, "none", input.timeoutMs ?? 600_000);
+    const result = await docker(work, input.framework, input.framework === "VITEST" ? `node node_modules/vitest/vitest.mjs run --config .br-vitest.config.mjs ${testPaths} --reporter=json --outputFile=/work/.br-results.json` : `python -m pytest -c ${testConfig} --rootdir=/work -p no:cacheprovider ${testPaths} --junitxml=/work/.br-results.xml -q`, "none", remaining(input.timeoutMs ?? 600_000));
     log = (log + result.log).slice(-20_000);
     if (result.timedOut) return finish("timeout");
     const report = path.join(work, input.framework === "VITEST" ? ".br-results.json" : ".br-results.xml");

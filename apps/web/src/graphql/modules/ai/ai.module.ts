@@ -1,6 +1,6 @@
 import { sanitizeSourceContext } from "@bloody-roar/shared/source-privacy";
 import { IssueStatus, TestCasePriority, TestCaseSource } from "@bloody-roar/database";
-import type { AILog, Prisma, TestCase as TestCaseModel } from "@bloody-roar/database";
+import { Prisma, type AILog, type TestCase as TestCaseModel, type TestGenRun } from "@bloody-roar/database";
 import { z } from "zod";
 import { builder } from "../../builder";
 import { requireAdmin, requireAuth } from "../../context";
@@ -36,6 +36,8 @@ export const TestCaseRef = builder.objectRef<GraphQLTestCase>("TestCase").implem
     expectBaseFail: t.exposeBoolean("expectBaseFail"),
     baseStatus: t.exposeString("baseStatus", { nullable: true }),
     baseFailureKind: t.exposeString("baseFailureKind", { nullable: true }),
+    criterionRef: t.exposeString("criterionRef", { nullable: true }),
+    validation: t.string({ nullable: true, resolve: (test) => test.validation == null ? null : JSON.stringify(test.validation) }),
     clientNotes: t.exposeString("clientNotes", { nullable: true }),
     issueId: t.exposeString("issueId"),
     createdAt: t.string({ resolve: (testCase) => testCase.createdAt.toISOString() }),
@@ -175,6 +177,7 @@ builder.mutationField("generateTestCases", (t) =>
 
       const source = await ctx.db.sourceSnapshot.findUnique({ where: { issueId: issue.id } });
       const executable = source?.status === "READY";
+      if (executable && source.framework && issue.category === "BUG_FIX") throw gqlError("Save a bug brief and start verified generation for this bounty", "BUG_BRIEF_REQUIRED");
       if (focusFiles?.length) {
         const tree = new Set(((source?.fileTree ?? []) as Array<{ path: string }>).map((file) => file.path));
         if (!executable) throw gqlError("Focus files need a ready source snapshot", "BAD_USER_INPUT");
@@ -295,6 +298,74 @@ builder.queryField("issueBrief", (t) => t.string({
   },
 }));
 
+const TestGenRunRef = builder.objectRef<TestGenRun>("TestGenRun").implement({
+  fields: (t) => ({
+    id: t.exposeID("id"),
+    status: t.string({ resolve: (run) => run.status }),
+    stage: t.exposeString("stage", { nullable: true }),
+    repairAttempt: t.exposeInt("repairAttempt", { nullable: true }),
+    examples: t.string({ nullable: true, resolve: (run) => run.examples == null ? null : JSON.stringify(run.examples) }),
+    needsInfo: t.string({ nullable: true, resolve: (run) => run.needsInfo == null ? null : JSON.stringify(run.needsInfo) }),
+    error: t.exposeString("error", { nullable: true }),
+    createdAt: t.field({ type: "DateTime", resolve: (run) => run.createdAt }),
+    finishedAt: t.field({ type: "DateTime", nullable: true, resolve: (run) => run.finishedAt }),
+  }),
+});
+
+const activeTestGenStatuses = ["QUEUED", "RUNNING"] as const;
+builder.mutationField("startTestGeneration", (t) => t.field({
+  type: TestGenRunRef,
+  args: { issueId: t.arg.string({ required: true }) },
+  resolve: (_root, { issueId }, ctx) => {
+    const user = requireAuth(ctx);
+    return ctx.db.$transaction(async (tx) => {
+      await lockCriteriaIssue(tx, issueId, user.id);
+      const issue = await tx.issue.findUniqueOrThrow({ where: { id: issueId }, include: { sourceSnapshot: true } });
+      const source = issue.sourceSnapshot;
+      if (issue.category !== "BUG_FIX" || !issue.briefHash || !issue.brief || !source?.sha256 || !source.storagePath || !source.framework || source.status !== "READY") {
+        throw gqlError("Generation requires a saved bug brief and an executable source snapshot", "BAD_USER_INPUT");
+      }
+      const brief = parseOrThrow(BugBrief, issue.brief);
+      if (checkBrief(brief, source).errors.length) throw gqlError("Update the bug brief for the current source snapshot", "BAD_USER_INPUT");
+      const active = { issueId, status: { in: [...activeTestGenStatuses] } };
+      if (await tx.testGenRun.findFirst({ where: active, select: { id: true } })) throw gqlError("Test generation is already running", "TEST_RUN_ACTIVE");
+      const since = new Date(Date.now() - 86_400_000);
+      if (await tx.testGenRun.count({ where: { issueId, createdAt: { gte: since } } }) >= 5) throw gqlError("Daily limit reached (5 per issue)", "RATE_LIMITED");
+      return tx.testGenRun.create({ data: {
+        issueId, createdById: user.id, briefHash: issue.briefHash, sourceSha256: source.sha256,
+        examples: brief.examples.map(({ id }) => ({ id, status: "checking" })),
+      } });
+    });
+  },
+}));
+
+builder.mutationField("cancelTestGeneration", (t) => t.boolean({
+  args: { issueId: t.arg.string({ required: true }) },
+  resolve: (_root, { issueId }, ctx) => {
+    const user = requireAuth(ctx);
+    return ctx.db.$transaction(async (tx) => {
+      await lockCriteriaIssue(tx, issueId, user.id);
+      const result = await tx.testGenRun.updateMany({ where: { issueId, status: { in: [...activeTestGenStatuses] } }, data: {
+        status: "CANCELLED", finishedAt: new Date(), candidates: Prisma.DbNull,
+      } });
+      return result.count > 0;
+    });
+  },
+}));
+
+builder.queryField("testGenRun", (t) => t.field({
+  type: TestGenRunRef,
+  nullable: true,
+  args: { issueId: t.arg.string({ required: true }) },
+  resolve: async (_root, { issueId }, ctx) => {
+    const user = requireAuth(ctx);
+    const issue = await ctx.db.issue.findUnique({ where: { id: issueId }, select: { clientId: true } });
+    if (!issue) throw gqlError("Task not found", "NOT_FOUND");
+    if (issue.clientId !== user.id) throw gqlError("Only the task owner can read test generation runs", "FORBIDDEN");
+    return ctx.db.testGenRun.findFirst({ where: { issueId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
+  },
+}));
+
 const UpdateTestCaseSchema = z.object({
   testCode: z.string().min(1).max(20_000).optional(),
   testFilePath: z.string().refine(validTestPath, "Invalid test path").optional(),
@@ -346,7 +417,7 @@ builder.mutationField("updateTestCase", (t) =>
         }
         const approved = input.isApproved ?? (editsCriteria ? false : testCase.isApproved);
         const termsChanged = approved !== testCase.isApproved || (testCase.isApproved && editsCriteria);
-        const updated = await tx.testCase.update({ where: { id: testCase.id }, data: { ...changes, isApproved: approved, ...(codeChanged ? { baseStatus: null, baseFailureKind: null } : {}) } as Prisma.TestCaseUpdateInput });
+        const updated = await tx.testCase.update({ where: { id: testCase.id }, data: { ...changes, isApproved: approved, ...(editsCriteria ? { validation: Prisma.DbNull, criterionRef: null } : {}), ...(codeChanged ? { baseStatus: null, baseFailureKind: null } : {}) } as Prisma.TestCaseUpdateInput });
         if (termsChanged) await tx.issue.update({ where: { id: initial.issueId }, data: { termsVersion: { increment: 1 } } });
         if (codeChanged && updated.testCode) await queueBaseCheck(tx, initial.issueId);
         return updated;

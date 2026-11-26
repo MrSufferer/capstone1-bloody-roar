@@ -24,10 +24,14 @@ export function briefHash(brief: BugBrief): string {
   return createHash("sha256").update(canonicalize(brief)!).digest("hex");
 }
 
-export function checkBrief(brief: BugBrief, snapshot: { fileTree: unknown; skeleton: unknown }): { errors: string[]; warnings: string[] } {
-  const paths = Array.isArray(snapshot.fileTree) ? snapshot.fileTree.flatMap((entry) => (
-    entry && typeof entry === "object" && typeof entry.path === "string" ? [String(entry.path)] : []
+export function sourceFilePaths(fileTree: unknown): string[] {
+  return Array.isArray(fileTree) ? fileTree.flatMap((entry: unknown) => (
+    entry && typeof entry === "object" && "path" in entry && typeof entry.path === "string" ? [entry.path] : []
   )) : [];
+}
+
+export function checkBrief(brief: BugBrief, snapshot: { fileTree: unknown; skeleton: unknown }): { errors: string[]; warnings: string[] } {
+  const paths = sourceFilePaths(snapshot.fileTree);
   const files = new Set(paths);
   const errors = brief.focusFiles.filter((file) => !files.has(file)).map((file) => `Source file is not in the snapshot: ${file}`);
   if (!snapshot.skeleton || typeof snapshot.skeleton !== "object") return { errors, warnings: [] };

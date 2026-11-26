@@ -119,4 +119,35 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("save issue brief on PostgreSQL"
     const reload = await execute(READ, { user: owner, db: prisma }, { id: issueId });
     expect(JSON.parse(String(reload.data?.issueBrief))).toEqual(expected);
   }, 30_000);
+
+  it("locks ownership, requires a brief and caps concurrent and daily runs", async () => {
+    const issue = await prisma.issue.create({ data: { title: "Rate limit", description: "Verified tests", category: "BUG_FIX", clientId: owner.id, tokenId, bountyAmount: 10 } });
+    const call = (user = owner) => execute('mutation($id: String!) { startTestGeneration(issueId: $id) { id status } }', { user, db: prisma }, { id: issue.id });
+    try {
+      expect((await call(other)).errors?.[0]?.extensions?.code).toBe("FORBIDDEN");
+      expect((await call()).errors?.[0]?.extensions?.code).toBe("BAD_USER_INPUT");
+      const brief = BugBrief.parse({
+        kind: "BUG", actual: "The fee returned is too low.", expected: "The fee should be two and a half.",
+        steps: ["Call fee(100)"], examples: [{ id: "EX-1", input: "fee(100)", expected: "2.5", actual: "2" }], focusFiles: ["src/fee.ts"],
+      });
+      await prisma.issue.update({ where: { id: issue.id }, data: { brief, briefHash: briefHash(brief) } });
+      await prisma.sourceSnapshot.create({ data: {
+        issueId: issue.id, status: "READY", framework: "VITEST", storagePath: "/tmp/pinned.tar.gz", sha256: "hash",
+        fileTree: [{ path: "src/fee.ts", size: 42 }],
+      } });
+      const results = await Promise.all([call(), call()]);
+      expect(results.filter((result) => !result.errors)).toHaveLength(1);
+      expect(results.find((result) => result.errors)?.errors?.[0]?.extensions?.code).toBe("TEST_RUN_ACTIVE");
+      const cancel = 'mutation($id: String!) { cancelTestGeneration(issueId: $id) }';
+      expect((await execute(cancel, { user: other, db: prisma }, { id: issue.id })).errors?.[0]?.extensions?.code).toBe("FORBIDDEN");
+      expect((await execute(cancel, { user: owner, db: prisma }, { id: issue.id })).data?.cancelTestGeneration).toBe(true);
+      for (let i = 0; i < 4; i++) {
+        await prisma.testGenRun.create({ data: { issueId: issue.id, createdById: owner.id, briefHash: briefHash(brief), sourceSha256: "hash", status: "FAILED" } });
+      }
+      expect((await call()).errors?.[0]?.extensions?.code).toBe("RATE_LIMITED");
+    } finally {
+      await prisma.issue.delete({ where: { id: issue.id } });
+    }
+  }, 30_000);
+
 });

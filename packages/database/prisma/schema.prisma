@@ -377,6 +377,7 @@ model Issue {
   attachments  Attachment[]
   dispute      Dispute?
   testCases    TestCase[]
+  testGenRuns  TestGenRun[]
   submissions  Submission[]
   review       Review?
   comments     IssueComment[]
@@ -538,6 +539,9 @@ model TestCase {
   expectBaseFail Boolean @default(true)
   baseStatus String?
   baseFailureKind String?
+  generationRunId String?
+  criterionRef String?
+  validation Json?
   id          String  @id @default(cuid())
   title       String
   description String
@@ -1030,6 +1034,45 @@ enum TestFramework {
   VITEST
   PYTEST
 }
+enum TestGenStatus {
+  QUEUED
+  RUNNING
+  NEEDS_INFO
+  DONE
+  FAILED
+  CANCELLED
+}
+
+model TestGenRun {
+  id               String        @id @default(cuid())
+  issueId          String
+  issue            Issue         @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  createdById      String
+  status           TestGenStatus @default(QUEUED)
+  stage            String?
+  repairAttempt    Int?
+  briefHash        String
+  sourceSha256     String
+  contextSha256    String?
+  examples         Json?
+  candidates       Json?
+  needsInfo        Json?
+  error            String?
+  calls            Int           @default(0)
+  sandboxRuns      Int           @default(0)
+  promptTokens     Int           @default(0)
+  cacheHitTokens   Int           @default(0)
+  completionTokens Int           @default(0)
+  startedAt        DateTime?
+  finishedAt       DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@index([issueId, createdAt])
+  @@index([status, createdAt])
+  @@map("test_gen_runs")
+}
+
 model SourceSnapshot {
   id String @id @default(cuid())
   issueId String @unique

@@ -55,7 +55,15 @@ interface AIAuditEvent {
 export interface AIRouterDependencies {
   fetcher?: typeof fetch;
   audit?: (event: AIAuditEvent) => Promise<void>;
+  beforeRequest?: () => Promise<number>;
+  onUsage?: (usage: Pick<AICompletion, "promptTokens" | "completionTokens" | "cacheHitTokens">) => void;
 }
+
+class RequestStopped extends Error {
+  constructor(readonly reason: unknown) { super("AI request stopped"); }
+}
+
+const tokenCount = (value?: number) => Number.isSafeInteger(value) && value! >= 0 ? value! : null;
 
 const GROQ_MODELS: Record<AIWorkload, string> = {
   GUARD: "openai/gpt-oss-20b",
@@ -176,13 +184,14 @@ export async function completeAI(input: AICompletionInput, dependencies: AIRoute
         } : {}),
       };
       const send = async () => {
+        const limit = await dependencies.beforeRequest?.().catch((error) => { throw new RequestStopped(error); });
         const response = await fetcher(provider.endpoint, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             ...(provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {}),
           },
-          body: JSON.stringify(request),
+          body: JSON.stringify(limit === undefined ? request : { ...request, max_tokens: Math.min(request.max_tokens, limit) }),
           signal: controller.signal,
         });
 
@@ -195,11 +204,18 @@ export async function completeAI(input: AICompletionInput, dependencies: AIRoute
           }
           throw new Error(`HTTP ${response.status}${detail ? ": " + detail : ""}`);
         }
-        return await response.json() as {
+        const body = await response.json() as {
           model?: string;
           choices?: Array<{ message?: { content?: string | null } }>;
           usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_cache_hit_tokens?: number };
         };
+        const usage = {
+          promptTokens: tokenCount(body.usage?.prompt_tokens),
+          completionTokens: tokenCount(body.usage?.completion_tokens),
+          cacheHitTokens: tokenCount(body.usage?.prompt_cache_hit_tokens),
+        };
+        dependencies.onUsage?.(usage);
+        return { ...body, usage };
       };
       let body = await send();
       if (!body.choices?.[0]?.message?.content?.trim() && !controller.signal.aborted) body = await send();
@@ -213,9 +229,7 @@ export async function completeAI(input: AICompletionInput, dependencies: AIRoute
         model: body.model || provider.model,
         provider: provider.name,
         latencyMs,
-        promptTokens: Number.isInteger(body.usage?.prompt_tokens) ? body.usage!.prompt_tokens! : null,
-        cacheHitTokens: Number.isInteger(body.usage?.prompt_cache_hit_tokens) ? body.usage!.prompt_cache_hit_tokens! : null,
-        completionTokens: Number.isInteger(body.usage?.completion_tokens) ? body.usage!.completion_tokens! : null,
+        ...body.usage,
         status,
       };
 
@@ -237,6 +251,7 @@ export async function completeAI(input: AICompletionInput, dependencies: AIRoute
 
       return result;
     } catch (error) {
+      if (error instanceof RequestStopped) throw error.reason;
       const latencyMs = Date.now() - startedAt;
       const message = error instanceof Error && error.name === "AbortError" ? "request timed out" : error instanceof Error ? error.message : "request failed";
       errors.push(`${provider.name}: ${message}`);
