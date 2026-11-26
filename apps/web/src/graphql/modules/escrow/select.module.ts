@@ -70,6 +70,7 @@ type TermsIssue = {
   category: string;
   githubRepo: string | null;
   termsVersion: number;
+  briefHash: string | null;
   bountyAmount: Prisma.Decimal;
   token: { address: string; decimals: number };
 };
@@ -108,6 +109,7 @@ function reservationTermsHash(
     githubRepo: issue.githubRepo ?? "",
     licence: REUSE_LICENCE_TERMS,
     ...(reuseOfIssueId ? { reuseOfIssueId } : {}),
+    ...(issue.briefHash ? { briefSha256: issue.briefHash } : {}),
   });
 }
 

@@ -13,7 +13,7 @@ import { graphqlRequest } from "@/lib/graphql-client";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@/lib/store/use-auth-store";
 import { IssueChatRoom as ChatRoom } from "@/components/chat/chat-room";
-import { SourcePanel } from "@/components/issues/source-panel";
+import { SourcePanel, type Source } from "@/components/issues/source-panel";
 import { TestRunPanel } from "@/components/issues/test-run-panel";
 import { TestCasePanel } from "@/components/issues/test-case-panel";
 import { IssueComments } from "@/components/marketplace/issue-comments";
@@ -234,6 +234,7 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
     }
   }, [issueId, queryClient, user?.id, setError]);
 
+  const [testSource, setTestSource] = useState<Source | null>(null);
   const onExecutableChange = useCallback((hasTests: boolean) => {
     if (checksRequired.current === hasTests) return;
     checksRequired.current = hasTests;
@@ -907,8 +908,8 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
                     </section>
                   )}
 
-                  <SourcePanel key={issue.id} issueId={issue.id} repository={issue.githubRepo ?? null} editable={isClient && issue.status === "OPEN"} />
-                  <TestCasePanel key={`criteria:${issue.id}`} issueId={issue.id} owner={isClient} issueStatus={issue.status} onExecutableChange={onExecutableChange} />
+                  <SourcePanel key={issue.id} issueId={issue.id} repository={issue.githubRepo ?? null} editable={isClient && issue.status === "OPEN"} onSourceChange={setTestSource} />
+                  <TestCasePanel key={`criteria:${issue.id}`} issueId={issue.id} owner={isClient} issueStatus={issue.status} category={issue.category} source={testSource} onExecutableChange={onExecutableChange} />
                   <IssueComments issueId={issue.id} ownerId={issue.clientId} />
                 </>
               )}
