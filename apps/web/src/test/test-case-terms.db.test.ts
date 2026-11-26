@@ -1,9 +1,10 @@
 // @vitest-environment node
-import { randomBytes, createHash } from "node:crypto";
+import { randomBytes, createHash, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { assertTestDatabase } from "@bloody-roar/database/test-guard";
 import { prisma } from "@bloody-roar/database";
 import { computeTermsHash, keccakUtf8, type Hex } from "@bloody-roar/shared/escrow";
+import { BugBrief, briefHash } from "@bloody-roar/shared/testgen";
 import { execute, loadSchema } from "./graphql-execute";
 const mock = vi.hoisted(() => ({ token: "" }));
 vi.mock("../lib/escrow/token", () => ({ readEscrowToken: async () => mock.token }));
@@ -72,4 +73,50 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("acceptance criteria terms on th
         token: mock.token as Hex, amountRaw: "100000000", deliveryDeadline: String(Math.floor(deadline.getTime() / 1000)), githubRepo: "" }));
     }
   }, 60_000);
+});
+
+const SAVE = `mutation($id: String!, $brief: String!) {
+  saveIssueBrief(issueId: $id, brief: $brief) { errors warnings briefHash }
+}`;
+const READ = `query($id: String!) { issueBrief(issueId: $id) }`;
+
+describe.skipIf(!process.env.TEST_DATABASE_URL)("save issue brief on PostgreSQL", () => {
+  let issueId = "", tokenId = "";
+  let owner: Awaited<ReturnType<typeof prisma.user.create>>, other: typeof owner;
+  beforeAll(async () => {
+    await loadSchema();
+    owner = await prisma.user.create({ data: { walletAddress: randomUUID() } });
+    other = await prisma.user.create({ data: { walletAddress: randomUUID() } });
+    tokenId = (await prisma.token.create({ data: { name: "Brief", symbol: "BRF", address: randomUUID(), chainId: 31337, decimals: 6 } })).id;
+    issueId = (await prisma.issue.create({ data: { title: "Fee calculation", description: "Fee is too low", category: "FEATURE", clientId: owner.id, tokenId, bountyAmount: 10 } })).id;
+    await prisma.sourceSnapshot.create({ data: { issueId, status: "READY", framework: "VITEST", fileTree: [{ path: "src/cart.ts", size: 42 }], skeleton: {} } });
+  }, 60_000);
+  afterAll(async () => {
+    if (issueId) await prisma.issue.deleteMany({ where: { id: issueId } });
+    if (tokenId) await prisma.token.deleteMany({ where: { id: tokenId } });
+    await prisma.user.deleteMany({ where: { id: { in: [owner?.id, other?.id].filter(Boolean) } } });
+    await prisma.$disconnect();
+  });
+  it("requires an owner and a BUG_FIX with valid focus files and persists a normalized brief", async () => {
+    const brief = {
+      kind: "BUG", actual: "The current fee is too low.", expected: "The expected fee is two and a half.",
+      steps: ["Call fee(100)"], focusFiles: ["src/missing.ts"], logs: "Email dev@example.com",
+      examples: [{ id: "EX-1", input: "fee(100)", expected: "2.5", actual: "2" }],
+    };
+    const save = (value: typeof brief, user = owner) => execute(SAVE, { user, db: prisma }, { id: issueId, brief: JSON.stringify(value) });
+    expect((await save(brief, other)).errors?.[0]?.extensions?.code).toBe("FORBIDDEN");
+    expect((await save(brief)).errors?.[0]?.extensions?.code).toBe("BAD_USER_INPUT");
+    await prisma.issue.update({ where: { id: issueId }, data: { category: "BUG_FIX" } });
+    expect((await save(brief)).data?.saveIssueBrief).toMatchObject({ errors: [expect.stringContaining("src/missing.ts")], briefHash: null });
+    expect((await prisma.issue.findUniqueOrThrow({ where: { id: issueId } })).brief).toBeNull();
+    await prisma.testCase.create({ data: { issueId, title: "Approved", description: "Approved acceptance criterion", given: "inputs", when: "fee is calculated", then: "it succeeds", isApproved: true } });
+    const valid = { ...brief, focusFiles: ["src/cart.ts"] };
+    const expected = BugBrief.parse({ ...valid, logs: "Email [REDACTED]" });
+    const saved = await save(valid);
+    expect(saved.data?.saveIssueBrief).toMatchObject({ errors: [], warnings: [expect.stringContaining("fee")], briefHash: briefHash(expected) });
+    expect(await prisma.issue.findUniqueOrThrow({ where: { id: issueId } })).toMatchObject({ brief: expected, briefHash: briefHash(expected), termsVersion: 2 });
+    expect((await execute(READ, { user: other, db: prisma }, { id: issueId })).errors?.[0]?.extensions?.code).toBe("FORBIDDEN");
+    const reload = await execute(READ, { user: owner, db: prisma }, { id: issueId });
+    expect(JSON.parse(String(reload.data?.issueBrief))).toEqual(expected);
+  }, 30_000);
 });

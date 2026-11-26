@@ -6,6 +6,8 @@ import { Check, Pencil, Sparkles, X } from "lucide-react";
 import { graphqlRequest, GraphQLRequestError } from "@/lib/graphql-client";
 import { baseVerified } from "@bloody-roar/shared/test-verdict";
 import { Button } from "@/components/ui/button";
+import { BugBriefForm } from "./bug-brief-form";
+import type { Source } from "./source-panel";
 
 type TestCase = {
   testCode?: string | null;
@@ -36,7 +38,7 @@ const DELETE_TEST_CASE = `mutation DeleteTestCase($id: ID!) { deleteTestCase(id:
 const emptyDraft: TestCaseDraft = { title: "", description: "", given: "", when: "", then: "", priority: "NORMAL", isEdgeCase: false };
 const fieldClass = "w-full rounded-md border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-2.5 py-2 text-xs leading-5 outline-none focus:border-[hsl(var(--primary)/0.5)]";
 
-export function TestCasePanel({ issueId, owner, issueStatus, onExecutableChange }: { onExecutableChange?: (value: boolean) => void; issueId: string; owner: boolean; issueStatus: string }) {
+export function TestCasePanel({ issueId, owner, issueStatus, category, source, onExecutableChange }: { onExecutableChange?: (value: boolean) => void; issueId: string; owner: boolean; issueStatus: string; category?: string; source?: Source | null }) {
   const [codeDrafts, setCodeDrafts] = useState<Record<string, { code: string; path: string; expectBaseFail: boolean }>>({});
   const [testCases, setTestCases] = useState<TestCase[]>([]);
   const [loading, setLoading] = useState(true);
@@ -138,6 +140,8 @@ export function TestCasePanel({ issueId, owner, issueStatus, onExecutableChange 
         <div><h2 id="test-case-heading" className="font-semibold">Acceptance criteria</h2><p className="mt-1 text-xs leading-5 text-[hsl(var(--foreground-muted))]">Specific checks help both sides agree on what counts as complete.</p></div>
         {owner && issueStatus === "OPEN" && <Button size="sm" variant="outline" disabled={generating} onClick={() => void generate()}><Sparkles className="mr-2 h-4 w-4" />{generating ? "Generating…" : testCases.length ? "Regenerate drafts" : "Generate with AI"}</Button>}
       </div>
+
+      {owner && issueStatus === "OPEN" && category === "BUG_FIX" && source?.status === "READY" && <BugBriefForm issueId={issueId} fileTree={source.fileTree ?? []} />}
 
       {owner && issueStatus === "OPEN" && <details className="group mt-4 rounded-lg border border-[hsl(var(--border))]" open={testCases.length === 0}>
         <summary className="cursor-pointer select-none px-3.5 py-2.5 text-sm font-medium">+ Add a criterion</summary>

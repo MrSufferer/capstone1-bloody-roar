@@ -69,6 +69,7 @@ type TermsIssue = {
   category: string;
   githubRepo: string | null;
   termsVersion: number;
+  briefHash: string | null;
   bountyAmount: Prisma.Decimal;
   token: { address: string; decimals: number };
 };
@@ -104,6 +105,7 @@ function reservationTermsHash(
     amountRaw: parseTokenAmount(issue.bountyAmount.toFixed(), issue.token.decimals).toString(),
     deliveryDeadline: String(Math.floor(deliveryDeadline.getTime() / 1000)),
     githubRepo: issue.githubRepo ?? "",
+    ...(issue.briefHash ? { briefSha256: issue.briefHash } : {}),
   });
 }
 

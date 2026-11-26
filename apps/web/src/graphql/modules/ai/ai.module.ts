@@ -7,6 +7,7 @@ import { requireAdmin, requireAuth } from "../../context";
 import { gqlError, parseOrThrow } from "../../errors";
 import { completeAI } from "../../../ai/model-router";
 import { scanAndMask } from "../../../ai/guard/scanner";
+import { BugBrief, briefHash, checkBrief } from "@bloody-roar/shared/testgen";
 import { baseVerified } from "@bloody-roar/shared/test-verdict";
 import { validTestPath } from "@bloody-roar/shared/test-runner";
 import { queueBaseCheck } from "../../../lib/test-runs";
@@ -244,6 +245,55 @@ export async function lockCriteriaIssue(tx: Prisma.TransactionClient, issueId: s
   const active = await tx.fundingReservation.findFirst({ where: { issueId, status: { in: ["AWAITING_FUNDING", "FUNDED"] } }, select: { id: true } });
   if (issue.status !== IssueStatus.OPEN || active) throw gqlError("Acceptance criteria are locked after assignment", "ISSUE_NOT_EDITABLE");
 }
+
+const BriefCheckRef = builder.objectRef<{ errors: string[]; warnings: string[]; briefHash: string | null }>("BriefCheck").implement({
+  fields: (t) => ({
+    errors: t.field({ type: ["String"], resolve: (check) => check.errors }),
+    warnings: t.field({ type: ["String"], resolve: (check) => check.warnings }),
+    briefHash: t.exposeString("briefHash", { nullable: true }),
+  }),
+});
+
+builder.mutationField("saveIssueBrief", (t) => t.field({
+  type: BriefCheckRef,
+  args: { issueId: t.arg.string({ required: true }), brief: t.arg.string({ required: true }) },
+  resolve: (_root, { issueId, brief: input }, ctx) => {
+    const user = requireAuth(ctx);
+    return ctx.db.$transaction(async (tx) => {
+      await lockCriteriaIssue(tx, issueId, user.id);
+      const issue = await tx.issue.findUniqueOrThrow({ where: { id: issueId }, select: { category: true, briefHash: true, sourceSnapshot: { select: { status: true, fileTree: true, skeleton: true } } } });
+      if (issue.category !== "BUG_FIX" || issue.sourceSnapshot?.status !== "READY") throw gqlError("A bug brief requires a bug fix with a ready source snapshot", "BAD_USER_INPUT");
+      let masked: unknown;
+      try {
+        if (input.length > 150_000) throw new Error("Brief is too long");
+        masked = JSON.parse(JSON.stringify(JSON.parse(input), (_key, value: unknown) => typeof value === "string" ? scanAndMask(value).content : value));
+      } catch {
+        throw gqlError("Invalid bug brief JSON", "BAD_USER_INPUT");
+      }
+      const brief = parseOrThrow(BugBrief, masked);
+      const check = checkBrief(brief, issue.sourceSnapshot);
+      if (check.errors.length) return { ...check, briefHash: null };
+      const hash = briefHash(brief);
+      if (hash !== issue.briefHash) {
+        const approved = await tx.testCase.findFirst({ where: { issueId, isApproved: true }, select: { id: true } });
+        await tx.issue.update({ where: { id: issueId }, data: { brief, briefHash: hash, ...(approved ? { termsVersion: { increment: 1 } } : {}) } });
+      }
+      return { ...check, briefHash: hash };
+    });
+  },
+}));
+
+builder.queryField("issueBrief", (t) => t.string({
+  nullable: true,
+  args: { issueId: t.arg.string({ required: true }) },
+  resolve: async (_root, { issueId }, ctx) => {
+    const user = requireAuth(ctx);
+    const issue = await ctx.db.issue.findUnique({ where: { id: issueId }, select: { clientId: true, brief: true } });
+    if (!issue) throw gqlError("Task not found", "NOT_FOUND");
+    if (issue.clientId !== user.id) throw gqlError("Only the task owner can read the bug brief", "FORBIDDEN");
+    return issue.brief ? JSON.stringify(issue.brief) : null;
+  },
+}));
 
 const UpdateTestCaseSchema = z.object({
   testCode: z.string().min(1).max(20_000).optional(),

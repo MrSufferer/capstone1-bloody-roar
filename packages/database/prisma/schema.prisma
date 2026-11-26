@@ -358,6 +358,8 @@ model Issue {
   // Escrow terms (v2, BE-14 / QĐ-23)
   deliveryDeadline DateTime?
   termsVersion     Int                   @default(1)
+  brief            Json?
+  briefHash        String?
   termsHash        String?
   outcome          EscrowResolutionKind? // Copied from the projection when the escrow resolves
 

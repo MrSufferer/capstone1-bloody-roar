@@ -15,7 +15,8 @@
     "./test-verdict": "./src/test-verdict.ts",
     "./ai/model-router": "./src/ai/model-router.ts",
     "./ai/hash": "./src/ai/hash.ts",
-    "./ai/scanner": "./src/ai/scanner.ts"
+    "./ai/scanner": "./src/ai/scanner.ts",
+    "./testgen": "./src/testgen/index.ts"
   },
   "devDependencies": {
     "typescript": "^5.5.2"

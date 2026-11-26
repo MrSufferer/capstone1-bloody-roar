@@ -27,6 +27,7 @@ export type TermsInput = {
   amountRaw: string;
   deliveryDeadline: string; // unix seconds
   githubRepo: string;
+  briefSha256?: string;
 };
 
 // BE-39, QĐ-22
@@ -81,6 +82,7 @@ export function computeTermsHash(input: TermsInput): Hex {
       amountRaw: input.amountRaw,
       deliveryDeadline: input.deliveryDeadline,
       githubRepo: input.githubRepo,
+      ...(input.briefSha256 ? { briefSha256: input.briefSha256 } : {}),
     }),
   );
 }
