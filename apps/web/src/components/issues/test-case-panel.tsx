@@ -255,6 +255,8 @@ export function TestCasePanel({ issueId, owner, issueStatus, category, source, o
           {owner && issueStatus === "OPEN" && <Button size="sm" variant="outline" disabled={generating || (verifiedFlow && (!canGenerate || !runLoaded || activeRun))} onClick={() => void generate()}><Sparkles className="mr-2 h-4 w-4" />{generating ? "Generating…" : !verifiedFlow && testCases.length ? "Regenerate drafts" : "Generate with AI"}</Button>}
         </div>
       </div>
+      {verifiedFlow && !canGenerate && !activeRun && <p className="mt-2 text-xs text-[var(--ink-3)]">Save the bug brief below first. AI writes the tests from it.</p>}
+      {owner && issueStatus === "OPEN" && source?.status !== "READY" && <p className="mt-2 text-xs text-[var(--ink-3)]">Without source code, AI only drafts criteria in words and nothing runs on submissions. Add a GitHub repo or ZIP above for tests that run.</p>}
       {canCheckScope && scope && <div className="space-y-1 p-4 text-xs" aria-live="polite">
         {scope.status === "AI_UNAVAILABLE" ? <p>AI is unavailable, try again later</p> : <>
           {scope.difficulty && <p>Difficulty: {scope.difficulty}</p>}

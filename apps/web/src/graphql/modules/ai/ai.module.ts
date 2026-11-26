@@ -7,7 +7,7 @@ import { requireAdmin, requireAuth } from "../../context";
 import { gqlError, parseOrThrow } from "../../errors";
 import { completeAI, parseAIJson } from "../../../ai/model-router";
 import { scanAndMask } from "../../../ai/guard/scanner";
-import { BugBrief, briefHash, checkBrief } from "@bloody-roar/shared/testgen";
+import { BugBrief, ClarifyQuestions, DraftBrief, briefHash, buildClarifyMessages, checkBrief, cleanQuestions, sourceFilePaths } from "@bloody-roar/shared/testgen";
 import { baseVerified } from "@bloody-roar/shared/test-verdict";
 import { validTestPath } from "@bloody-roar/shared/test-runner";
 import { queueBaseCheck } from "../../../lib/test-runs";
@@ -275,6 +275,34 @@ builder.mutationField("saveIssueBrief", (t) => t.field({
       }
       return { ...check, briefHash: hash };
     });
+  },
+}));
+
+builder.mutationField("clarifyBugBrief", (t) => t.string({
+  args: { issueId: t.arg.string({ required: true }), brief: t.arg.string({ required: true }) },
+  resolve: async (_root, { issueId, brief: input }, ctx) => {
+    const user = requireAuth(ctx);
+    aiRateLimit(user);
+    const issue = await ctx.db.issue.findUnique({ where: { id: issueId }, include: { sourceSnapshot: true } });
+    if (!issue) throw gqlError("Task not found", "NOT_FOUND");
+    if (issue.clientId !== user.id) throw gqlError("Only the task owner can clarify the bug brief", "FORBIDDEN");
+    const source = issue.sourceSnapshot;
+    if (issue.status !== IssueStatus.OPEN || issue.category !== "BUG_FIX" || source?.status !== "READY") throw gqlError("A bug brief requires an open bug fix with a ready source snapshot", "BAD_USER_INPUT");
+    if (input.length > 20_000) throw gqlError("Brief is too long", "BAD_USER_INPUT");
+    let draft;
+    try { draft = DraftBrief.parse(JSON.parse(input)); } catch { throw gqlError("Invalid bug brief JSON", "BAD_USER_INPUT"); }
+    const paths = sourceFilePaths(source.fileTree);
+    try {
+      const completion = await completeAI({
+        task: "TESTGEN", issueId, jsonMode: true, maxTokens: 1500,
+        messages: buildClarifyMessages({ title: issue.title, description: issue.description, brief: draft, context: await focusedSourceContext(source, draft.focusFiles.filter((file) => paths.includes(file))) }),
+      });
+      const { questions } = ClarifyQuestions.parse(parseAIJson(completion.text));
+      return JSON.stringify(cleanQuestions(questions, paths));
+    } catch (error) {
+      if (error instanceof z.ZodError || error instanceof SyntaxError) throw gqlError("The AI returned questions in an unsupported format. Try again.", "AI_INVALID_RESPONSE");
+      throw gqlError(error instanceof Error ? error.message : "AI is unavailable", "AI_UNAVAILABLE");
+    }
   },
 }));
 

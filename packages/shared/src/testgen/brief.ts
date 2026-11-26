@@ -34,6 +34,7 @@ export function checkBrief(brief: BugBrief, snapshot: { fileTree: unknown; skele
   const paths = sourceFilePaths(snapshot.fileTree);
   const files = new Set(paths);
   const errors = brief.focusFiles.filter((file) => !files.has(file)).map((file) => `Source file is not in the snapshot: ${file}`);
+  errors.push(...brief.examples.filter(({ expected, actual }) => expected.trim() === actual.trim()).map(({ id }) => `${id} has the same expected and actual result`));
   if (!snapshot.skeleton || typeof snapshot.skeleton !== "object") return { errors, warnings: [] };
   const skeleton = Object.values(snapshot.skeleton).filter((value): value is string => typeof value === "string");
   const names = new Set(brief.examples.flatMap(({ input }) => input.match(/[A-Za-z_]\w*(?=\s*\()/g) ?? []));

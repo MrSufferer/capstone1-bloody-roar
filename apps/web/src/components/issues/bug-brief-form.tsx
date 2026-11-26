@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { BugBrief } from "@bloody-roar/shared/testgen";
+import { briefGaps, type BugBrief, type ClarifyQuestion } from "@bloody-roar/shared/testgen";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { graphqlRequest } from "@/lib/graphql-client";
@@ -10,6 +10,30 @@ const BRIEF_QUERY = `query IssueBrief($issueId: String!) { issueBrief(issueId: $
 const SAVE_BRIEF = `mutation SaveIssueBrief($issueId: String!, $brief: String!) {
   saveIssueBrief(issueId: $issueId, brief: $brief) { errors warnings briefHash }
 }`;
+const CLARIFY = `mutation ClarifyBugBrief($issueId: String!, $brief: String!) { clarifyBugBrief(issueId: $issueId, brief: $brief) }`;
+type Pick = { option: number } | { custom: string };
+const nextExampleId = (examples: BugBrief["examples"]) => ["EX-1", "EX-2", "EX-3", "EX-4", "EX-5"].find((id) => !examples.some((example) => example.id === id));
+function applyAnswers(draft: BugBrief, questions: ClarifyQuestion[], picks: Record<number, Pick>): BugBrief {
+  return questions.reduce((next, question, index) => {
+    const pick = picks[index];
+    if (!pick) return next;
+    const option = "option" in pick ? question.options[pick.option] : undefined;
+    const text = ("custom" in pick ? pick.custom : option?.label ?? "").trim();
+    if (!text) return next;
+    switch (question.target) {
+      case "actual": case "expected": return { ...next, [question.target]: text };
+      case "step": return { ...next, steps: [...next.steps.filter((step) => step.trim()), text].slice(0, 10) };
+      case "focusFile": return next.focusFiles.includes(text) || next.focusFiles.length >= 3 ? next : { ...next, focusFiles: [...next.focusFiles, text] };
+      case "outOfScope": return { ...next, outOfScope: [next.outOfScope, text].filter(Boolean).join("\n") };
+      case "example": {
+        const example = option?.example;
+        const kept = next.examples.filter(({ input, expected, actual }) => input.trim() || expected.trim() || actual.trim());
+        const id = nextExampleId(kept);
+        return example && id ? { ...next, examples: [...kept, { id, ...example }] } : next;
+      }
+    }
+  }, draft);
+}
 const emptyBrief: BugBrief = { kind: "BUG", actual: "", expected: "", steps: [""], examples: [], focusFiles: [] };
 const fields = { input: "Input", expected: "Expected result", actual: "Actual result" } as const;
 const control = "mt-1 block w-full rounded-md border border-[var(--line-2)] bg-[var(--surface)] p-2 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--link)]";
@@ -45,10 +69,23 @@ export function BugBriefForm({ issueId, fileTree, onSaved }: {
     setSaved(false);
     setDraft((current) => ({ ...current, ...changes }));
   };
-  const canSave = draft.actual.trim().length >= 20 && draft.expected.trim().length >= 20
-    && draft.steps.length > 0 && draft.steps.every((step) => step.trim().length >= 3)
-    && draft.focusFiles.length > 0 && draft.focusFiles.every((file) => fileTree.some(({ path }) => path === file))
-    && draft.examples.length > 0 && draft.examples.every(({ input, expected, actual }) => input.trim() && expected.trim() && actual.trim());
+  const gaps = briefGaps(draft, fileTree.map(({ path }) => path));
+  const canSave = gaps.length === 0;
+  const [questions, setQuestions] = useState<ClarifyQuestion[] | null>(null);
+  const [picks, setPicks] = useState<Record<number, Pick>>({});
+  const [asking, setAsking] = useState(false);
+  const [askError, setAskError] = useState<string | null>(null);
+  const ask = async () => {
+    setAsking(true); setAskError(null);
+    try {
+      const { clarifyBugBrief } = await graphqlRequest<{ clarifyBugBrief: string }>(CLARIFY, { issueId, brief: JSON.stringify(draft) });
+      setQuestions(JSON.parse(clarifyBugBrief) as ClarifyQuestion[]);
+      setPicks({});
+    } catch (error) {
+      setAskError(error instanceof Error ? error.message : "Could not get questions.");
+    } finally { setAsking(false); }
+  };
+  const apply = () => { update(applyAnswers(draft, questions ?? [], picks)); setQuestions(null); setPicks({}); };
   const save = async () => {
     setSaving(true);
     setErrors([]);
@@ -71,6 +108,7 @@ export function BugBriefForm({ issueId, fileTree, onSaved }: {
 
   return <section id="bug-brief" tabIndex={-1} aria-labelledby="bug-brief-heading" className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--surface-2)] p-4 text-[var(--ink)]">
     <h3 id="bug-brief-heading" className="text-sm font-semibold">Bug brief</h3>
+    <p className="mt-1 text-xs leading-5 text-[var(--ink-3)]">AI writes the tests from this brief and runs them on your code. A concrete example (what you call, what you get, what you expect) matters most.</p>
     {loading ? <p role="status" className="mt-2 text-sm text-[var(--ink-3)]">Loading bug brief…</p> :
       <form className="mt-3 space-y-4" onSubmit={(event) => { event.preventDefault(); if (canSave && !saving) void save(); }}>
         <fieldset disabled={saving} className="space-y-4">
@@ -124,6 +162,28 @@ export function BugBriefForm({ issueId, fileTree, onSaved }: {
             <label className="block text-sm font-medium">Out of scope (optional)<textarea className={control} rows={2} maxLength={1000} value={draft.outOfScope ?? ""} onChange={(event) => update({ outOfScope: event.target.value })} /></label>
           </div>
         </fieldset>
+        {gaps.length > 0 && <div className="rounded-md border border-[var(--line)] bg-[var(--surface)] p-3 text-sm">
+          <p className="font-medium">Still needed before you can save</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5 text-[var(--ink-2)]">{gaps.map((gap) => <li key={gap}>{gap}</li>)}</ul>
+        </div>}
+        <div className="rounded-md border border-dashed border-[var(--line-2)] p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm"><span className="font-medium">Not sure what to write?</span> <span className="text-[var(--ink-3)]">AI asks a few questions about your code and you pick answers.</span></p>
+            <Button type="button" variant="outline" size="sm" disabled={asking || saving} isLoading={asking} onClick={() => void ask()}>{questions ? "Ask again" : "Help me fill this in"}</Button>
+          </div>
+          {askError && <p role="alert" className="mt-2 text-sm text-[var(--bad)]">{askError}</p>}
+          {questions && (questions.length === 0 ? <p role="status" className="mt-2 text-sm text-[var(--ok)]">Nothing else to clarify. The brief looks specific enough.</p> : <div className="mt-3 space-y-4">
+            {questions.map((question, index) => {
+              const pick = picks[index];
+              return <fieldset key={index} className="space-y-2">
+                <legend className="text-sm font-medium">{index + 1}. {question.question}</legend>
+                <div className="flex flex-wrap gap-2">{question.options.map((option, at) => <Button key={at} type="button" size="sm" variant={pick && "option" in pick && pick.option === at ? "default" : "outline"} aria-pressed={Boolean(pick && "option" in pick && pick.option === at)} onClick={() => setPicks({ ...picks, [index]: { option: at } })}>{option.label}</Button>)}</div>
+                {question.target !== "example" && <Input aria-label={`Other answer to question ${index + 1}`} placeholder="Or write your own answer" maxLength={500} value={pick && "custom" in pick ? pick.custom : ""} onChange={(event) => setPicks({ ...picks, [index]: { custom: event.target.value } })} />}
+              </fieldset>;
+            })}
+            <Button type="button" size="sm" disabled={!Object.keys(picks).length} onClick={apply}>Add answers to the brief</Button>
+          </div>)}
+        </div>
         <Button type="submit" size="sm" disabled={!canSave || saving} isLoading={saving}>Save brief</Button>
         {saved && <p role="status" className="text-sm text-[var(--ok)]">Bug brief saved.</p>}
         {errors.length > 0 && <ul role="alert" className="space-y-1 rounded-md bg-[var(--bad-bg)] p-2.5 text-sm text-[var(--bad)]">{errors.map((error, index) => <li key={index}>{error}</li>)}</ul>}
