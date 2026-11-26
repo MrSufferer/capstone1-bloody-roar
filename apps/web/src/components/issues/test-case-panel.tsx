@@ -1,7 +1,7 @@
 "use client";
 
 import { useToastState } from "@/lib/toast";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Check, Pencil, Sparkles, X } from "lucide-react";
 import { graphqlRequest, GraphQLRequestError } from "@/lib/graphql-client";
 import { baseVerified } from "@bloody-roar/shared/test-verdict";
@@ -69,8 +69,17 @@ export function TestCasePanel({ issueId, owner, issueStatus, category, source, o
   const verifiedFlow = owner && issueStatus === "OPEN" && isBugWithSource && Boolean(source.framework);
   const activeRun = verifiedFlow && (run?.status === "QUEUED" || run?.status === "RUNNING");
   const canGenerate = Boolean(savedBrief?.focusFiles.every((path) => source?.fileTree?.some((file) => file.path === path)));
-  const hideCriteria = verifiedFlow && (activeRun || !runLoaded);
   const completedRunId = verifiedFlow && run?.status === "DONE" ? run.id : null;
+  const [loadedCompletedRunId, setLoadedCompletedRunId] = useState<string | null>(null);
+  const [verifiedCasesLoadFailed, setVerifiedCasesLoadFailed] = useState(false);
+  const [verifiedCasesReload, setVerifiedCasesReload] = useState(0);
+  const loadingVerifiedCases = Boolean(completedRunId && completedRunId !== loadedCompletedRunId);
+  const hideCriteria = verifiedFlow && (activeRun || !runLoaded || loadingVerifiedCases);
+  const onBriefSaved = useCallback((brief: BugBrief | null) => {
+    setSavedBrief(brief);
+    setRunLoaded(false);
+    setRunReload((count) => count + 1);
+  }, []);
 
   useEffect(() => {
     if (!verifiedFlow) { setRun(null); setRunLoaded(false); setRunLoadFailed(false); return; }
@@ -98,13 +107,16 @@ export function TestCasePanel({ issueId, owner, issueStatus, category, source, o
   }, [issueId, activeRun, cancelling]);
 
   useEffect(() => {
-    if (!completedRunId) return;
+    if (!completedRunId) { setLoadedCompletedRunId(null); return; }
+    setVerifiedCasesLoadFailed(false);
     const controller = new AbortController();
     void graphqlRequest<{ testCases: TestCase[] }>(TEST_CASES_QUERY, { issueId }, controller.signal)
-      .then(({ testCases }) => { if (!controller.signal.aborted) setTestCases(testCases); })
-      .catch(() => { if (!controller.signal.aborted) setError("Could not load the verified tests. Refresh to try again."); });
+      .then(({ testCases }) => {
+        if (!controller.signal.aborted) { setTestCases(testCases); setLoadedCompletedRunId(completedRunId); }
+      })
+      .catch(() => { if (!controller.signal.aborted) setVerifiedCasesLoadFailed(true); });
     return () => controller.abort();
-  }, [issueId, completedRunId, setError]);
+  }, [issueId, completedRunId, verifiedCasesReload]);
 
   const cancelGeneration = async () => {
     setCancelling(true);
@@ -221,7 +233,7 @@ export function TestCasePanel({ issueId, owner, issueStatus, category, source, o
         {owner && issueStatus === "OPEN" && <Button size="sm" variant="outline" disabled={generating || (verifiedFlow && (!canGenerate || !runLoaded || activeRun))} onClick={() => void generate()}><Sparkles className="mr-2 h-4 w-4" />{generating ? "Generating…" : !verifiedFlow && testCases.length ? "Regenerate drafts" : "Generate with AI"}</Button>}
       </div>
 
-      {owner && issueStatus === "OPEN" && isBugWithSource && <BugBriefForm issueId={issueId} fileTree={source.fileTree ?? []} onSaved={setSavedBrief} />}
+      {owner && issueStatus === "OPEN" && isBugWithSource && <BugBriefForm issueId={issueId} fileTree={source.fileTree ?? []} onSaved={onBriefSaved} />}
 
       {verifiedFlow && runLoadFailed && <div className="mt-3 flex items-center gap-2 text-sm text-[var(--bad)]" role="alert">
         Could not load test generation progress. <Button type="button" variant="outline" size="sm" onClick={() => setRunReload((count) => count + 1)}>Reload progress</Button>
@@ -229,6 +241,11 @@ export function TestCasePanel({ issueId, owner, issueStatus, category, source, o
       {verifiedFlow && !runLoaded && !runLoadFailed && <p role="status" className="mt-3 text-sm text-[var(--ink-3)]">Loading test generation progress…</p>}
       {verifiedFlow && run && <TestGenerationProgress run={run} brief={savedBrief} busy={cancelling || generating} canGenerate={canGenerate} onCancel={() => void cancelGeneration()} onRetry={() => void generate()} />}
 
+      {loadingVerifiedCases && (verifiedCasesLoadFailed
+        ? <div className="mt-3 flex items-center gap-2 text-sm text-[var(--bad)]" role="alert">
+          Could not load the verified tests. <Button type="button" variant="outline" size="sm" onClick={() => setVerifiedCasesReload((count) => count + 1)}>Retry loading tests</Button>
+        </div>
+        : <p role="status" className="mt-3 text-sm text-[var(--ink-3)]">Loading verified tests…</p>)}
       {!hideCriteria && <>
 
       {owner && issueStatus === "OPEN" && <details className="group mt-4 rounded-lg border border-[hsl(var(--border))]" open={testCases.length === 0}>

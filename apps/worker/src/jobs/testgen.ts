@@ -56,6 +56,15 @@ export async function runTestGeneration({ db, config, now, log }: JobContext, co
         !source.storagePath || !source.framework) throw new Cancelled();
     return { issue, source, storagePath: source.storagePath, framework: source.framework };
   };
+  const retainedPaths = async (tx: Prisma.TransactionClient = db) => new Set(
+    (await tx.testCase.findMany({
+      where: {
+        issueId: run.issueId, testCode: { not: null },
+        OR: [{ isApproved: true }, { source: { not: "AI" } }, { source: null }],
+      },
+      select: { testFilePath: true },
+    })).map(({ testFilePath }) => testFilePath),
+  );
   const save = async (data: Prisma.TestGenRunUpdateManyMutationInput = {}) => {
     const changed = await db.testGenRun.updateMany({ where: live, data: {
       ...budget, examples: [...examples.values()], needsInfo, ...data,
@@ -71,7 +80,10 @@ export async function runTestGeneration({ db, config, now, log }: JobContext, co
     if (briefHash(brief) !== run.briefHash) throw new Cancelled();
     for (const { id } of brief.examples) examples.set(id, { id, status: "checking" });
     if (createHash("sha256").update(await readFile(storagePath)).digest("hex") !== run.sourceSha256) throw new Error("Source checksum mismatch");
-    const focus = await Promise.all(brief.focusFiles.map(async (file) => ({ path: file, content: await readArchiveFile(storagePath, file) })));
+    const focus = await Promise.all(brief.focusFiles.map(async (file) => {
+      const content = await readArchiveFile(storagePath, file, 20_480);
+      return { path: file, content: content.includes("\0") ? "" : content };
+    }));
     const context = buildRepoContext({ fileTree: source.fileTree, skeleton: source.skeleton, focus });
     const prefix = buildMessages({ context, brief, framework });
     await save({ contextSha256: createHash("sha256").update(prefix[1]!.content).digest("hex") });
@@ -91,11 +103,11 @@ export async function runTestGeneration({ db, config, now, log }: JobContext, co
             budget.calls++;
             return Math.min(maxTokens, 20_000 - budget.completionTokens);
           },
-          onUsage: ({ promptTokens, cacheHitTokens, completionTokens }) => {
+          onUsage: ({ promptTokens, cacheHitTokens, completionTokens }, requestedTokens) => {
             const used = promptTokens ?? promptUpperBound;
             budget.promptTokens += used;
             budget.cacheHitTokens += Math.min(used, cacheHitTokens ?? 0);
-            budget.completionTokens += completionTokens ?? maxTokens;
+            budget.completionTokens += completionTokens ?? requestedTokens;
           },
         });
         if (exhausted()) throw new BudgetExceeded();
@@ -128,7 +140,11 @@ export async function runTestGeneration({ db, config, now, log }: JobContext, co
     const verify = async (output: ReturnType<typeof parseOutput>, ids: string[]) => {
       const tests: GeneratedTest[] = [];
       const failures: Failure[] = [];
-      const paths = new Set([...verified.values()].flatMap(({ test }) => [instantiate(test, "obs").path, test.testFilePath]));
+      const paths = await retainedPaths();
+      for (const { test } of verified.values()) {
+        paths.add(instantiate(test, "obs").path);
+        paths.add(test.testFilePath);
+      }
       for (const id of ids) {
         const example = brief.examples.find((item) => item.id === id)!;
         const cases = output.cases.filter((test) => test.exampleId === id);
@@ -224,6 +240,14 @@ export async function runTestGeneration({ db, config, now, log }: JobContext, co
       await tx.$queryRaw`SELECT id FROM issues WHERE id = ${run.issueId} FOR UPDATE`;
       await ensureCurrent(tx);
       if (await tx.fundingReservation.findFirst({ where: { issueId: run.issueId, status: { in: ["AWAITING_FUNDING", "FUNDED"] } }, select: { id: true } })) throw new Cancelled();
+      if (verified.size) {
+        const used = await retainedPaths(tx);
+        for (const [id, { test }] of verified) {
+          if (!used.has(test.testFilePath)) continue;
+          verified.delete(id);
+          examples.set(id, { id, status: "dropped", reason: "TEST_PATH_IN_USE" });
+        }
+      }
       const status: TestGenStatus = verified.size ? "DONE" : terminalError ? "FAILED" : needsInfo.length ? "NEEDS_INFO" : "FAILED";
       for (const [id, example] of examples) {
         if (example.status === "checking" || (example.status === "verified" && !verified.has(id))) {

@@ -27,7 +27,7 @@ test("checks test format, relative imports, deterministic APIs and literals", ()
   expect(staticCheck(row, "VITEST", fileTree)).toEqual([]);
   for (const [testCode, testFilePath] of [
     [row.testCode, "../fee.test.ts"], [row.testCode.replace("[TC:{{ID}}]", "no marker"), row.testFilePath],
-    [row.testCode + "__BR_EXPECT__", row.testFilePath], [row.testCode.replace("expect(fee(100)).toEqual", "fee"), row.testFilePath],
+    [row.testCode + "__BR_EXPECT__", row.testFilePath], [row.testCode + "expect(true).toEqual(true)", row.testFilePath], [row.testCode.replace("expect(fee(100)).toEqual", "fee"), row.testFilePath],
     [row.testCode.replace("test(", "test.only("), row.testFilePath], [row.testCode + " fetch('x')", row.testFilePath],
     [row.testCode + " Date.now()", row.testFilePath], [row.testCode + " Math.random()", row.testFilePath],
     [row.testCode.replace("../src/fee", "../src/missing"), row.testFilePath],

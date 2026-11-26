@@ -56,7 +56,7 @@ export interface AIRouterDependencies {
   fetcher?: typeof fetch;
   audit?: (event: AIAuditEvent) => Promise<void>;
   beforeRequest?: () => Promise<number>;
-  onUsage?: (usage: Pick<AICompletion, "promptTokens" | "completionTokens" | "cacheHitTokens">) => void;
+  onUsage?: (usage: Pick<AICompletion, "promptTokens" | "completionTokens" | "cacheHitTokens">, requestedTokens: number) => void;
 }
 
 class RequestStopped extends Error {
@@ -185,13 +185,15 @@ export async function completeAI(input: AICompletionInput, dependencies: AIRoute
       };
       const send = async () => {
         const limit = await dependencies.beforeRequest?.().catch((error) => { throw new RequestStopped(error); });
+        if (controller.signal.aborted) throw new DOMException("Request timed out", "AbortError");
+        const maxTokens = Math.min(request.max_tokens, limit ?? request.max_tokens);
         const response = await fetcher(provider.endpoint, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             ...(provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {}),
           },
-          body: JSON.stringify(limit === undefined ? request : { ...request, max_tokens: Math.min(request.max_tokens, limit) }),
+          body: JSON.stringify({ ...request, max_tokens: maxTokens }),
           signal: controller.signal,
         });
 
@@ -214,7 +216,7 @@ export async function completeAI(input: AICompletionInput, dependencies: AIRoute
           completionTokens: tokenCount(body.usage?.completion_tokens),
           cacheHitTokens: tokenCount(body.usage?.prompt_cache_hit_tokens),
         };
-        dependencies.onUsage?.(usage);
+        dependencies.onUsage?.(usage, maxTokens);
         return { ...body, usage };
       };
       let body = await send();

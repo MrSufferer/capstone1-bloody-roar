@@ -359,10 +359,13 @@ builder.queryField("testGenRun", (t) => t.field({
   args: { issueId: t.arg.string({ required: true }) },
   resolve: async (_root, { issueId }, ctx) => {
     const user = requireAuth(ctx);
-    const issue = await ctx.db.issue.findUnique({ where: { id: issueId }, select: { clientId: true } });
+    const issue = await ctx.db.issue.findUnique({
+      where: { id: issueId }, select: { clientId: true, briefHash: true, sourceSnapshot: { select: { sha256: true } } },
+    });
     if (!issue) throw gqlError("Task not found", "NOT_FOUND");
     if (issue.clientId !== user.id) throw gqlError("Only the task owner can read test generation runs", "FORBIDDEN");
-    return ctx.db.testGenRun.findFirst({ where: { issueId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
+    const run = await ctx.db.testGenRun.findFirst({ where: { issueId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
+    return run && (run.status === "CANCELLED" || (run.briefHash === issue.briefHash && run.sourceSha256 === issue.sourceSnapshot?.sha256)) ? run : null;
   },
 }));
 
@@ -415,6 +418,10 @@ builder.mutationField("updateTestCase", (t) =>
           const kind = !codeChanged && testCase.expectBaseFail ? testCase.baseFailureKind : null;
           throw gqlError(kind ? `This test must fail on the base source because of an assertion, not because of ${kind}. Fix the test and re-run the base check.` : "Verify this test on the base source before approving it", "TEST_NOT_VERIFIED");
         }
+        if (input.isApproved && testCase.testCode && testCase.testFilePath && await tx.testCase.findFirst({
+          where: { issueId: initial.issueId, id: { not: testCase.id }, isApproved: true, testCode: { not: null }, testFilePath: testCase.testFilePath },
+          select: { id: true },
+        })) throw gqlError("An approved test already uses this file path", "TEST_PATH_IN_USE");
         const approved = input.isApproved ?? (editsCriteria ? false : testCase.isApproved);
         const termsChanged = approved !== testCase.isApproved || (testCase.isApproved && editsCriteria);
         const updated = await tx.testCase.update({ where: { id: testCase.id }, data: { ...changes, isApproved: approved, ...(editsCriteria ? { validation: Prisma.DbNull, criterionRef: null } : {}), ...(codeChanged ? { baseStatus: null, baseFailureKind: null } : {}) } as Prisma.TestCaseUpdateInput });

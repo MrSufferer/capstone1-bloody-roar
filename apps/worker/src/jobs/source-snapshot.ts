@@ -101,7 +101,6 @@ export const sourceSnapshotJob: Job = {
         const zip = path.join(temp, "source.zip"); await writeFile(zip, bytes); await extractArchive(zip, work);
       }
       const { files, fileTree } = await textFiles(work), detected = detectFramework(files);
-      const skeleton = await sourceSkeleton(work, temp).catch(() => null);
       fileTree.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
       await run(["python3", "-c", "import sys,tarfile; t=tarfile.open(sys.argv[1],'w:gz'); t.add(sys.argv[2],arcname='.'); t.close()", archive, work]);
       // shortcut: snapshots live on one worker's disk; move to shared storage before running multiple workers.
@@ -109,6 +108,7 @@ export const sourceSnapshotJob: Job = {
       const bytes = await readFile(archive), storagePath = path.join(config.snapshotDir, `${randomUUID()}.tar.gz`);
       await writeFile(storagePath, bytes);
       const sha256 = createHash("sha256").update(bytes).digest("hex");
+      const skeleton = await sourceSkeleton(work, temp).catch(() => null);
       const saved = await db.sourceSnapshot.updateMany({
         where: currentJob,
         data: { ...detected, fileTree, skeleton: skeleton ?? Prisma.DbNull, commitSha, storagePath, sha256,

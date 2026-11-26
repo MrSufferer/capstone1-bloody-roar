@@ -14,7 +14,7 @@ export function parseVitest(text: string, files: { id: string; path: string }[] 
   return (report.testResults ?? []).flatMap((suite) => {
     const file = files.find((f) => suite.name === `/work/${f.path}`);
     if (file && suite.message && !suite.assertionResults?.length) {
-      return [{ testCaseId: file.id, status: "failed", message: suite.message.slice(0, 2000) }];
+      return [{ testCaseId: file.id, status: "failed", message: "Collection failure: " + suite.message.slice(0, 2000) }];
     }
     return (suite.assertionResults ?? []).flatMap((test) => {
       const id = (test.fullName ?? test.title ?? "").match(/\[TC:([^\]]+)\]/)?.[1];
@@ -44,8 +44,8 @@ for t in E.parse(sys.argv[1]).iter('testcase'):
  if case_id is not None:
   bad=t.find('failure')
   if bad is None: bad=t.find('error')
-  r.append(dict(testCaseId=case_id,status='failed' if bad is not None else 'skipped' if t.find('skipped') is not None else 'passed',message=(''.join(bad.itertext())[:2000] if bad is not None else '')))
-print(json.dumps(r))`, file, JSON.stringify(files)], path.dirname(file));
+  r.append(dict(testCaseId=case_id,status='failed' if bad is not None else 'skipped' if t.find('skipped') is not None else 'passed',message=(('Collection failure: ' if m is None else '')+''.join(bad.itertext())[:2000] if bad is not None else '')))
+print(json.dumps(r))`, file, JSON.stringify(files.map(({ id, path }) => ({ id, path })))], path.dirname(file), 120_000, 2_000_000);
   if (result.code) throw new Error("Invalid JUnit report");
   return JSON.parse(result.log) as CaseResult[];
 }
@@ -98,7 +98,16 @@ async function publishCache(work: string, cacheDir: string, timeout?: number) {
       return { dir, time: (await lstat(dir).catch(() => null))?.mtimeMs ?? 0 };
     }));
     caches.sort((a, b) => b.time - a.time);
-    await Promise.all(caches.slice(20).map(({ dir }) => rm(dir, { recursive: true, force: true })));
+    const measured = caches.length ? await command(["du", "-sk", "--", ...caches.map(({ dir }) => dir)], parent, timeout ?? 30_000) : null;
+    const sizes = new Map(measured?.log.split("\n").flatMap((line) => {
+      const match = line.match(/^(\d+)\t(.+)$/);
+      return match ? [[match[2]!, Number(match[1])] as const] : [];
+    }));
+    let used = 0;
+    await Promise.all(caches.filter(({ dir }, index) => {
+      used += sizes.get(dir) ?? 0;
+      return index >= 20 || used > 5 * 1024 * 1024;
+    }).map(({ dir }) => rm(dir, { recursive: true, force: true })));
   } finally {
     await rm(staging, { recursive: true, force: true });
   }

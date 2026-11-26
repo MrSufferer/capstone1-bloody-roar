@@ -76,14 +76,15 @@ describe("verified bug test generation", () => {
     testCode: "locked test code", testFilePath: "__bloodyroar__/fee.test.ts", baseStatus: "failed", expectBaseFail: true,
     baseFailureKind: "ASSERTION", criterionRef: "EX-1", validation: JSON.stringify({ evidence: "2", rerun: "stable" }),
   };
-  function show(status: string | null) {
+  function show(status: string | null, reloadCases?: Promise<{ testCases: typeof criterion[] }>) {
+    let caseRequests = 0;
     const run = {
       id: "test-run", status, stage: "REPAIRING", repairAttempt: 1, error: null,
       examples: JSON.stringify([{ id: "EX-1", status: status === "DONE" ? "verified" : "checking" }]),
       needsInfo: JSON.stringify(status === "NEEDS_INFO" ? [{ exampleId: "EX-1", received: "2", clientActual: "1.8" }] : []),
     };
     request.mockImplementation(async (query: string) => {
-      if (query.includes("TaskTestCases")) return { testCases: [criterion] };
+      if (query.includes("TaskTestCases")) return ++caseRequests > 1 && reloadCases ? reloadCases : { testCases: [criterion] };
       if (query.includes("IssueBrief")) return { issueBrief: JSON.stringify(brief) };
       if (query.includes("StartTestGeneration")) return { startTestGeneration: { ...run, status: "QUEUED" } };
       if (query.includes("CancelTestGeneration")) return { cancelTestGeneration: true };
@@ -110,7 +111,11 @@ describe("verified bug test generation", () => {
   });
 
   it("reloads verified cases and shows evidence for approval", async () => {
-    show("DONE");
+    let finish!: (value: { testCases: typeof criterion[] }) => void;
+    show("DONE", new Promise((resolve) => { finish = resolve; }));
+    expect(await screen.findByText("Loading verified tests…")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    await act(async () => finish({ testCases: [criterion] }));
     expect(await screen.findByText(/EX-1 · On current code: 2 · fails as expected/)).toBeVisible();
     expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
     await waitFor(() => expect(request.mock.calls.filter(([query]) => String(query).includes("TaskTestCases"))).toHaveLength(2));

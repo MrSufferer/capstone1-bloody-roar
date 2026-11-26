@@ -77,4 +77,4 @@ export function scanAndMask(content: string): GuardResult {
   return { content: maskedContent, wasModified: maskedContent !== content, matches };
 }
 
-export const AI_GUARD_RULE_COUNT = SENSITIVE_PATTERNS.length + 1; // + BIP-39 seed phrase check
+export const AI_GUARD_RULE_COUNT = SENSITIVE_PATTERNS.length + 1;

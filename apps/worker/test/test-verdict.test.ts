@@ -19,6 +19,8 @@ test.each([
 
 test("verifies only a passing positive test or an assertion-failing regression", () => {
   expect(classifyFailure(undefined)).toBe("NO_RESULT");
+  expect(classifyFailure("Collection failure: AssertionError: expected 2 to be 3")).toBe("RUNTIME_ERROR");
+  expect(classifyFailure("Collection failure: Failed to load url ../missing")).toBe("IMPORT_ERROR");
   expect(baseVerified({ expectBaseFail: false, baseStatus: "passed", baseFailureKind: null })).toBe(true);
   expect(baseVerified({ expectBaseFail: true, baseStatus: "failed", baseFailureKind: "ASSERTION" })).toBe(true);
   expect(baseVerified({ expectBaseFail: true, baseStatus: "failed", baseFailureKind: "IMPORT_ERROR" })).toBe(false);

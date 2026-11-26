@@ -66,7 +66,8 @@ export function staticCheck(test: GeneratedTest, framework: TestgenFramework, fi
   const python = framework === "PYTEST";
   if (!validTestPath(testFilePath) || testFilePath.endsWith(".py") !== python) errors.push("Invalid test file path");
   if (!testCode.includes("[TC:{{ID}}]") || testCode.split("__BR_EXPECT__").length !== 2) errors.push("Expected a test marker and exactly one __BR_EXPECT__");
-  if (python ? !/\bassert\s+[^\r\n]+==\s*__BR_EXPECT__\b/.test(testCode) : !/\bexpect\s*\([\s\S]+\)\s*\.toEqual\s*\(\s*__BR_EXPECT__\s*\)/.test(testCode)) {
+  const assertions = testCode.match(python ? /\bassert\s/g : /\bexpect\s*\(/g)?.length;
+  if (assertions !== 1 || (python ? !/\bassert\s+[^\r\n]+==\s*__BR_EXPECT__\b/.test(testCode) : !/\bexpect\s*\([\s\S]+\)\s*\.toEqual\s*\(\s*__BR_EXPECT__\s*\)/.test(testCode))) {
     errors.push("Expected the comparison to use __BR_EXPECT__");
   }
   if (/\.\s*(?:skip|only|todo)\s*\(|\b(?:xfail|skipif)\b|pytest\s*\.\s*mark\s*\.\s*skip\b/.test(testCode)) errors.push("Skipped and exclusive tests are not allowed");
