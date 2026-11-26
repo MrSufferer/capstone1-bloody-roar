@@ -149,7 +149,7 @@ test.each([true, false])("does not overwrite a replacement while finishing an ol
       },
     };
     Object.assign(db, { $transaction: async (fn: (tx: typeof db) => unknown) => fn(db) });
-    await sourceSnapshotJob.run({ db, now: () => new Date(), config: { testRunnerEnabled: true, snapshotDir: path.join(dir, "snapshots") } } as unknown as import("../src/runtime/scheduler").JobContext);
+    await sourceSnapshotJob.run({ db, now: () => new Date(), config: { testRunnerEnabled: true, snapshotDir: dir } } as unknown as import("../src/runtime/scheduler").JobContext);
     expect(snapshot).toMatchObject({ attachmentId: "replacement", status: "PROCESSING", processingToken: "new-job" });
     expect(snapshot.fileTree).toBeUndefined();
     expect(await readdir(dir)).toEqual([]);
