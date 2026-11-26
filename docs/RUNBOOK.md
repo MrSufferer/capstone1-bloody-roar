@@ -63,6 +63,10 @@ một phút. Test dùng Hardhat/DB riêng, relayer riêng được cấp gas b�
 
 ## Test runner và migration chat
 
+Worker đọc `DEEPSEEK_API_KEY` và `DEEPSEEK_MODEL_TESTGEN` từ môi trường.
+Thiết lập `AI_HASH_KEY` cho audit ở production. Có thể cấu hình
+`AI_BASE_URL`, `GROQ_API_KEY` và `OPENAI_API_KEY` qua cùng môi trường.
+
 Trước khi bật `TEST_RUNNER_ENABLED=true` trên worker:
 
 ```bash

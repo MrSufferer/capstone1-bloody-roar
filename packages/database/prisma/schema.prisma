@@ -656,6 +656,8 @@ model AILog {
   latencyMs        Int?
   promptTokens     Int?
   completionTokens Int?
+  cacheHitTokens   Int?
+  runId            String?
   costUsd          Decimal?
   inputHash        String? // Hash of input (never raw)
   outputHash       String?
@@ -666,6 +668,7 @@ model AILog {
   @@index([task])
   @@index([issueId])
   @@index([createdAt])
+  @@index([runId])
   @@map("ai_logs")
 }
 

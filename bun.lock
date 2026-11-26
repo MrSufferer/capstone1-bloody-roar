@@ -130,6 +130,8 @@
       "name": "@bloody-roar/shared",
       "version": "1.0.0",
       "dependencies": {
+        "@bloody-roar/database": "workspace:*",
+        "@scure/bip39": "2.4.0",
         "canonicalize": "5.1.0",
         "viem": "2.57.5",
         "zod": "^3.23.8",
