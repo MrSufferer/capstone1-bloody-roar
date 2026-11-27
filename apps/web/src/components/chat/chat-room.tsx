@@ -154,7 +154,7 @@ export function ChatRoom({
           return;
         }
         setConnection("ready");
-        client.emit("task:join", issueId, () => undefined);
+        if (kind === "ISSUE_WORK") client.emit("task:join", issueId, () => undefined);
       });
     });
     client.on("disconnect", () => {
@@ -173,7 +173,7 @@ export function ChatRoom({
       if (document.visibilityState === "visible") void graphqlRequest(`mutation Read($id: ID!, $message: ID!) { markConversationRead(conversationId: $id, throughMessageId: $message) }`, { id: conversationId, message: message.id }).catch(() => undefined);
     });
 
-    client.on("escrow:invalidate", () => { if (active) void loadLatest(false); });
+    if (kind === "ISSUE_WORK") client.on("escrow:invalidate", () => { if (active) void loadLatest(false); });
     void loadLatest(true);
 
     return () => {
@@ -182,7 +182,7 @@ export function ChatRoom({
       if (client.connected) client.emit("conversation:leave", conversationId);
       client.disconnect();
     };
-  }, [issueId, conversationId, user, setError]);
+  }, [issueId, conversationId, kind, user, setError]);
 
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
