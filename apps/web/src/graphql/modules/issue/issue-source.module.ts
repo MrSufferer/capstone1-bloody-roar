@@ -15,6 +15,17 @@ const SourceRef = builder.prismaObject("SourceSnapshot", { fields: (t) => ({
     description: "Paths and byte sizes of sanitized snapshot files, visible only to the bounty owner",
     resolve: (source) => source.fileTree as Array<{ path: string; size: number }> | null,
   }),
+  archiveName: t.string({
+    nullable: true, select: { attachmentId: true, issueId: true },
+    resolve: async (source, _args, ctx) => {
+      if (!source.attachmentId) return null;
+      const attachment = await ctx.db.attachment.findFirst({
+        where: { id: source.attachmentId, issueId: source.issueId, purpose: "SOURCE", status: "ATTACHED" },
+        select: { fileName: true },
+      });
+      return attachment?.fileName ?? null;
+    },
+  }),
   downloadUrl: t.string({ nullable: true, resolve: async (source, _args, ctx) => {
     if (!ctx.user || source.status !== "READY") return null;
     const issue = await ctx.db.issue.findUnique({ where: { id: source.issueId }, select: { clientId: true, developerId: true, status: true } });
@@ -34,7 +45,7 @@ builder.queryField("issueSource", (t) => t.prismaField({
     if (!owner && (issue.isDraft || issue.hiddenAt)) throw gqlError("Source is private", "FORBIDDEN");
     const source = await ctx.db.sourceSnapshot.findUnique({ ...query, where: { issueId } });
     if (!source || (!owner && source.status !== "READY")) return null;
-    return owner ? source : { ...source, fileTree: null, context: null, error: null };
+    return owner ? source : { ...source, attachmentId: null, fileTree: null, context: null, error: null };
   },
 }));
 const inputSchema = z.object({
