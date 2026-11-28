@@ -1,12 +1,24 @@
 import { builder } from "../../builder";
 import type { GraphQLContext } from "../../context";
-import { IssueRef } from "./issue.module";
+import { IssueRef, publishBlockReason } from "./issue.module";
+import { criteriaBlockReason } from "../ai/ai.module";
+import { withdrawBlockReason } from "../application/application.module";
 import { FundingReservationRef } from "../escrow/reservation.module";
 import { EscrowPhaseEnum, ResolutionKindEnum } from "../escrow/escrow.module";
 import { SubmissionRef, SUBMISSION_INCLUDE } from "../submission/submission.module";
 import { readChainTime } from "../../../lib/escrow/chain-time";
 import { availableActions, type AvailableAction } from "../../../lib/escrow/availability";
 import type { EscrowProjection, RulingRecord } from "@bloody-roar/database";
+
+const chainTimes = new WeakMap<GraphQLContext, Map<number, Promise<Date>>>();
+
+function chainTimeFor(ctx: GraphQLContext, chainId: number) {
+  const times = chainTimes.get(ctx) ?? new Map<number, Promise<Date>>();
+  chainTimes.set(ctx, times);
+  const time = times.get(chainId) ?? readChainTime(chainId, { timeout: 2500, retryCount: 0 });
+  times.set(chainId, time);
+  return time;
+}
 
 const ActionRef = builder.objectRef<AvailableAction>("EscrowAvailableAction").implement({ fields: (t) => ({
   action: t.exposeString("action"), enabledAt: t.exposeString("enabledAt", { nullable: true }), reasonDisabled: t.exposeString("reasonDisabled", { nullable: true }),
@@ -28,7 +40,10 @@ const EscrowProjectionRef = builder.prismaObject("EscrowProjection", { fields: (
   phase: t.expose("phase", { type: EscrowPhaseEnum }), resolutionKind: t.expose("resolutionKind", { type: ResolutionKindEnum }),
   settlementProposer: t.exposeString("settlementProposer", { nullable: true }), settlementClientBps: t.exposeInt("settlementClientBps", { nullable: true }),
   projectionVersion: t.exposeInt("projectionVersion"), orphan: t.exposeBoolean("orphan"),
-  availableActions: t.field({ type: [ActionRef], resolve: async (p, _args, ctx) => availableActions(p, await readChainTime(p.chainId), await currentRuling(ctx.db, p)) }),
+  availableActions: t.field({ type: [ActionRef], resolve: async (p, _args, ctx) => {
+    const [time, ruling] = await Promise.all([chainTimeFor(ctx, p.chainId), currentRuling(ctx.db, p)]);
+    return availableActions(p, time, ruling);
+  } }),
 }) });
 
 type Capabilities = { canApply: boolean; canSelect: boolean; canFund: boolean; canSubmit: boolean; canRelease: boolean; canDispute: boolean;
@@ -49,6 +64,28 @@ const CapabilityRef = builder.objectRef<Capabilities>("ViewerCapabilities").impl
 }) });
 
 builder.prismaObjectFields(IssueRef, (t) => ({
+  availableActions: t.field({
+    type: [ActionRef],
+    description: "Non-escrow actions for the viewer; reasonDisabled is the error code the mutation would return",
+    resolve: async (issue, _args, ctx) => {
+      const userId = ctx.user?.id;
+      const [application, reserved] = userId
+        ? await Promise.all([
+            ctx.db.application.findUnique({ where: { issueId_developerId: { issueId: issue.id, developerId: userId } }, select: { id: true, developerId: true, status: true } }),
+            ctx.db.fundingReservation.findMany({ where: { issueId: issue.id, status: { in: ["AWAITING_FUNDING", "FUNDED"] } }, select: { applicationId: true } }),
+          ])
+        : [null, []];
+      const reasons = userId
+        ? {
+            withdrawApplication: withdrawBlockReason(application, userId, reserved.some((r) => r.applicationId === application?.id)),
+            editCriteria: criteriaBlockReason(issue, userId, reserved.length > 0),
+            setSource: criteriaBlockReason(issue, userId, reserved.length > 0),
+            publish: publishBlockReason(issue, userId, new Date()),
+          }
+        : { withdrawApplication: "UNAUTHORIZED", editCriteria: "UNAUTHORIZED", setSource: "UNAUTHORIZED", publish: "UNAUTHORIZED" };
+      return Object.entries(reasons).map(([action, reasonDisabled]) => ({ action, enabledAt: null, reasonDisabled }));
+    },
+  }),
   escrow: t.field({ type: EscrowProjectionRef, nullable: true, resolve: (issue, _args, ctx) => ctx.db.escrowProjection.findUnique({ where: { issueId: issue.id } }) }),
   reservation: t.field({ type: FundingReservationRef, nullable: true, resolve: (issue, _args, ctx) => {
     if (!ctx.user) return null;
@@ -68,8 +105,9 @@ builder.prismaObjectFields(IssueRef, (t) => ({
       user ? ctx.db.application.findUnique({ where: { issueId_developerId: { issueId: issue.id, developerId: user.id } }, select: { status: true } }) : null,
       user ? ctx.db.issueSimilarity.findFirst({ where: { issueId: issue.id, developerId: user.id }, orderBy: { score: "desc" }, select: { similarIssueId: true } }) : null,
     ]);
-    const ruling = projection ? await currentRuling(ctx.db, projection) : null;
-    const chainNow = projection ? await readChainTime(projection.chainId) : now;
+    const [ruling, chainNow] = projection
+      ? await Promise.all([currentRuling(ctx.db, projection), chainTimeFor(ctx, projection.chainId)])
+      : [null, now];
     const actions = projection ? availableActions(projection, chainNow, ruling) : [];
     const enabled = (action: string) => actions.some((a) => a.action === action && !a.reasonDisabled);
     const wallet = enabledUser ? user!.walletAddress.toLowerCase() : "";

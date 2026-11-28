@@ -20,15 +20,18 @@ const person = (id: string) => ({ id, name: id, walletAddress: "0x11111111111111
 const criterion = { id: "case", title: "Addition works", description: "Verify addition", given: "two numbers", when: "adding", bddThen: "returns sum", isEdgeCase: false, priority: "NORMAL", isApproved: false, testCode: "test()", testFilePath: "__bloodyroar__/sum.test.ts", baseStatus: "passed", expectBaseFail: false };
 let noChecks: boolean;
 let cases: Array<typeof criterion>;
+function renderIssue(queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+  return render(<QueryClientProvider client={queryClient}><IssueDetailView issueId="issue" /></QueryClientProvider>);
+}
 async function showIssue() {
-  await act(async () => { render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><IssueDetailView issueId="issue" /></QueryClientProvider>); });
+  await act(async () => { renderIssue(); });
 }
 
 beforeEach(() => {
   noChecks = true; cases = []; session.user = { ...session.user, id: "client", role: "CLIENT" };
   request.mockReset();
   request.mockImplementation(async (query: string) => {
-    if (query.includes("query IssueDetail")) return { issue: {
+    if (query.includes("query IssueDetail") || query.includes("query IssueActions")) return { issue: {
       id: "issue", title: "Fix addition", description: "Fix the sum function.", category: "BUG_FIX", status: "OPEN",
       noExecutableTests: noChecks, bountyAmount: { formatted: "100", raw: "100000000", decimals: 6 },
       clientId: "client", developerId: "developer", client: person("client"), developer: person("developer"),
@@ -54,7 +57,7 @@ describe("automated checks warning on the issue page", () => {
     await showIssue();
     expect(await screen.findByText(headline)).toBeInTheDocument();
     expect(screen.getByText(explanation)).toBeInTheDocument();
-    expect(request).toHaveBeenCalledWith(expect.stringContaining("noExecutableTests"), { id: "issue", initial: true });
+    expect(request).toHaveBeenCalledWith(expect.stringContaining("noExecutableTests"), { id: "issue", initial: true, includeApplications: true });
     await act(async () => { fireEvent.click(screen.getByRole("tab", { name: /delivery/i })); });
     expect(screen.getByText(headline)).toBeInTheDocument();
   });
@@ -72,6 +75,26 @@ describe("automated checks warning on the issue page", () => {
     expect(operations.filter((query) => query.includes("mutation RecordIssueView"))).toHaveLength(1);
   });
 
+  it("renders the bounty while escrow availability is pending or unavailable", async () => {
+    const handler = request.getMockImplementation()!;
+    let failAvailability: (error: Error) => void = () => { throw new Error("Availability query did not start"); };
+    request.mockImplementation((query: string) => {
+      if (query.includes("query IssueActions")) {
+        return new Promise((_resolve, reject) => { failAvailability = reject; });
+      }
+      if (query.includes("query IssueDetail") && query.includes("availableActions")) {
+        return new Promise(() => undefined);
+      }
+      return handler(query);
+    });
+
+    renderIssue();
+    expect(await screen.findByText("Fix addition")).toBeInTheDocument();
+    await act(async () => failAvailability(new Error("Chain RPC unavailable")));
+    expect(screen.getByText("Fix addition")).toBeInTheDocument();
+    expect(screen.getByText("Bounty actions could not be loaded.")).toBeInTheDocument();
+  });
+
   it("does not warn about missing checks when approved code exists", async () => {
     noChecks = false; cases = [{ ...criterion, isApproved: true }];
     await showIssue();
@@ -86,8 +109,31 @@ describe("automated checks warning on the issue page", () => {
     expect(await screen.findByText(headline)).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Approve" })); });
     await waitFor(() => expect(screen.queryByText(headline)).not.toBeInTheDocument());
-    expect(request.mock.calls.filter(([query]) => String(query).includes("query IssueDetail")).length).toBeGreaterThan(1);
+    expect(request).toHaveBeenCalledWith(expect.stringContaining("query IssueDetail"), { id: "issue", initial: false, includeApplications: false });
   });
+
+  it("keeps cached applicants visible after an overview-only refresh", async () => {
+    cases = [criterion];
+    let deferInitialLoad = false;
+    const handler = request.getMockImplementation()!;
+    request.mockImplementation(async (query: string, variables?: { initial?: boolean; includeApplications?: boolean }) => {
+      if (query.includes("query IssueDetail") && variables?.initial && deferInitialLoad) return new Promise(() => undefined);
+      const result = await handler(query);
+      if (!query.includes("query IssueDetail") || !variables?.includeApplications) return result;
+      return { issue: { ...result.issue, ownerApplications: [{ id: "app", status: "PENDING", message: "Applicant cover note", developer: person("developer") }] } };
+    });
+    const queryClient = new QueryClient();
+    const view = renderIssue(queryClient);
+    expect(await screen.findByText("Applicant cover note")).toBeInTheDocument();
+    const approve = await screen.findByRole("button", { name: "Approve" });
+    await act(async () => { fireEvent.click(approve); });
+    await waitFor(() => expect(screen.queryByText(headline)).not.toBeInTheDocument());
+    view.unmount();
+    deferInitialLoad = true;
+    await act(async () => { renderIssue(queryClient); });
+    expect(screen.getByText("Applicant cover note")).toBeInTheDocument();
+  });
+
   it("shows the warning again after deleting the last approved executable check", async () => {
     noChecks = false; cases = [{ ...criterion, isApproved: true }];
     await showIssue();
@@ -113,7 +159,7 @@ describe("approving a delivery", () => {
   it("does not offer release when the submission has no delivery hash", async () => {
     const handler = request.getMockImplementation()!;
     request.mockImplementation(async (query: string) => {
-      if (query.includes("query IssueDetail")) {
+      if (query.includes("query IssueDetail") || query.includes("query IssueActions")) {
         const { issue } = await handler(query) as { issue: object };
         return { issue: { ...issue, status: "IN_PROGRESS", viewerCapabilities: { canRelease: true }, escrow: { availableActions: [{ action: "releaseFunds", reasonDisabled: null }] }, viewerSubmissions: [{ id: "submission", status: "SUBMITTED", deliveryHash: null, submittedAt: "2026-11-17T00:00:00Z", developer: { name: "developer", walletAddress: "0x1111111111111111111111111111111111111111" } }] } };
       }
