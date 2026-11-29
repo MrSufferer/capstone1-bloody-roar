@@ -15,6 +15,7 @@ const inputSchema = z.object({
 export const CredentialRef = builder.objectRef<Credential>("Credential").implement({
   fields: (t) => ({
     id: t.exposeID("id"),
+    developerId: t.id({ nullable: true, resolve: (credential, _args, ctx) => ctx.user?.role === "ADMIN" ? credential.developerId : null }),
     kind: t.field({ type: Kind, resolve: (credential) => credential.kind }),
     status: t.field({ type: Status, resolve: (credential) => credential.status }),
     title: t.exposeString("title"),
