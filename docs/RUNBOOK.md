@@ -234,3 +234,22 @@ Job `alerts` chạy mỗi 30 giây (`apps/worker/src/alerts.ts`). Mỗi cảnh b
 Ngưỡng và cách gộp được kiểm bằng `apps/worker/test/alerts.test.ts` và `alerts.db.test.ts`. Trên máy demo đã thấy thật khi tắt Hardhat: `/health` trả `ok:false`, `rpcErrorStreak` tăng, log `ECONNREFUSED`. Chưa kích hoạt thật `REORG_BEYOND_WINDOW`, `RELAYER_LOW_GAS`, `QUEUED_RUN_OVERDUE`, `DB_UNREACHABLE`.
 
 **Các mục do người khác viết, đã có trong runbook này:** cold start indexer (S-501, Kiên), relayer và auto-claim (S-109, Kiên), khởi động và khôi phục máy demo (S-113).
+
+## Test reorg giả trên Hardhat
+
+`apps/worker/test/reorg.hardhat.test.ts` tạo reorg thật trên Hardhat bằng `evm_snapshot`,
+`evm_revert` và `evm_mine` (helper `fakeReorg` trong `tests/e2e/harness/chain.ts`). Test
+kiểm tra hai việc: reorg 2 block tự phục hồi và projection khớp chain mới; reorg sâu hơn
+`INDEXER_REORG_WINDOW` (đặt là 4 trong test) dừng worker và chỉ gửi một alert
+`REORG_BEYOND_WINDOW`. Không cần deploy escrow; test tự gắn một contract phát log bằng
+`hardhat_setCode`.
+
+```bash
+bun run --cwd apps/contracts node --port 8546
+cd apps/worker && RPC_URL=http://127.0.0.1:8546 \
+  TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5433/bloody_roar_test \
+  bun test test/reorg.hardhat.test.ts
+```
+
+Database phải có tên kết thúc bằng `_test` và đã migrate. Nếu RPC không phản hồi, không phải Hardhat (chain id 31337) hoặc
+thiếu `TEST_DATABASE_URL`, test tự skip. Skip cũng hiện màu xanh, nên hãy xác nhận output có `2 pass`.
