@@ -16,7 +16,7 @@ const REVIEW = `mutation ReviewCredential($id: ID!, $decision: CredentialStatus!
 }`;
 
 export function AdminCredentials() {
-  const [status, setStatus] = useState("PENDING");
+  const [status, setStatus] = useState("SELF_REPORTED");
   const [cursors, setCursors] = useState<string[]>([]);
   const [working, setWorking] = useState<string | null>(null);
   const [, setError] = useToastState("error");
@@ -48,14 +48,14 @@ export function AdminCredentials() {
       <div className="card-h">
         <h2>Credential verification</h2>
         <select aria-label="Credential status" className="inp" value={status} disabled={!!working} onChange={(event) => { setStatus(event.target.value); setCursors([]); }}>
-          <option value="PENDING">Pending review</option>
+          <option value="SELF_REPORTED">Pending review</option>
           <option value="VERIFIED">Verified</option>
           <option value="REJECTED">Rejected</option>
           <option value="REVOKED">Revoked</option>
         </select>
       </div>
       <div className="card-b">
-        {status === "PENDING" && <p className="mb-3 text-sm text-[var(--ink-3)]">Verify the issuer’s source and match the recipient and achievement to the applicant’s profile. Reject duplicate or unverifiable claims.</p>}
+        {status === "SELF_REPORTED" && <p className="mb-3 text-sm text-[var(--ink-3)]">Verify the issuer’s source and match the recipient and achievement to the applicant’s profile. Reject duplicate or unverifiable claims.</p>}
         {isPending ? <p role="status">Loading credentials…</p> : isError ? <p role="alert">Could not load credentials.</p> : rows.length === 0 ? (
           <p className="text-sm text-[var(--ink-3)]">No credentials on this page.</p>
         ) : (
@@ -69,7 +69,7 @@ export function AdminCredentials() {
                   {row.evidenceUrl && <a className="text-[var(--link)] break-all" href={row.evidenceUrl} target="_blank" rel="noopener noreferrer">Evidence ({new URL(row.evidenceUrl).hostname})</a>}
                 </div>
               </div>
-              {status === "PENDING" && <div className="flex gap-2">
+              {status === "SELF_REPORTED" && <div className="flex gap-2">
                 <Button size="sm" disabled={!!working} onClick={() => void review(row.id, "VERIFIED")}>Verify</Button>
                 <Button size="sm" variant="outline" disabled={!!working} onClick={() => void review(row.id, "REJECTED")}>Reject</Button>
               </div>}
