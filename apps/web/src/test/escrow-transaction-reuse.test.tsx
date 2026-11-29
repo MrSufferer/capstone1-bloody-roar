@@ -1,5 +1,5 @@
 import React from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { IssueDetailView } from "../components/marketplace/issue-detail-view";
@@ -96,6 +96,22 @@ describe("funding and release share the transaction status (US-39)", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Confirm release" })); });
     await act(async () => { await vi.advanceTimersByTimeAsync(130_000); });
     expect(screen.getByRole("status")).toHaveTextContent("Sent");
+    vi.useRealTimers();
+  });
+
+  it("hides the status once the release is confirmed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    status = "IN_PROGRESS";
+    transactions = [{ id: "release", method: "releaseFunds", status: "SUBMITTED", txHash: "0xr", failureReason: null }];
+    await show();
+    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: /delivery/i })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Release" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Confirm release" })); });
+    expect(await screen.findByTestId("transaction-status")).toHaveTextContent("Sent");
+    transactions = [{ id: "release", method: "releaseFunds", status: "CONFIRMED", txHash: "0xr", failureReason: null }];
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+    await waitFor(() => expect(screen.queryByTestId("transaction-status")).toBeNull());
+    expect(screen.queryByText("Waiting for chain confirmation")).toBeNull();
     vi.useRealTimers();
   });
 });
