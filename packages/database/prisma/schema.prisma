@@ -260,6 +260,7 @@ model User {
   reviewsReceived  Review[]       @relation("ReviewDeveloper")
   submissions      Submission[]
   attestations     Attestation[]
+  credentials      Credential[]
   issueComments    IssueComment[]
   conversationMemberships ConversationParticipant[]
   issueViews       IssueView[]
@@ -635,6 +636,39 @@ model Review {
 
   @@index([developerId])
   @@map("reviews")
+}
+
+enum CredentialKind {
+  CERTIFICATE
+  CERTIFICATION
+  EXPERIENCE
+  AWARD
+}
+
+enum CredentialStatus {
+  SELF_REPORTED
+  VERIFIED
+  REJECTED
+  REVOKED
+}
+
+model Credential {
+  id           String           @id @default(cuid())
+  developerId  String
+  developer    User             @relation(fields: [developerId], references: [id], onDelete: Cascade)
+  kind         CredentialKind
+  title        String
+  issuer       String
+  evidenceUrl  String?
+  status       CredentialStatus @default(SELF_REPORTED)
+  reviewedById String?
+  reviewedAt   DateTime?
+  createdAt    DateTime         @default(now())
+
+  @@unique([developerId, evidenceUrl])
+  @@index([developerId, status])
+  @@index([status, createdAt, id])
+  @@map("credentials")
 }
 
 // IssueComment — public discussion and clarifying questions on a bounty
