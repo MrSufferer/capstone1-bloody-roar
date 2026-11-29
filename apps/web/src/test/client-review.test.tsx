@@ -103,6 +103,16 @@ describe("client review of deliveries (US-38)", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("focuses the dialog on open so Escape closes it", async () => {
+    await openDeliveries();
+    await act(async () => { fireEvent.click(releaseButton()); });
+    const cancel = within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("locks release when the server reports a newer delivery, until the client opens it", async () => {
     await openDeliveries();
     releaseError = new GraphQLRequestError({ message: "A newer Submission was made. Refresh and review it before releasing", extensions: { code: "DELIVERY_CHANGED" } });

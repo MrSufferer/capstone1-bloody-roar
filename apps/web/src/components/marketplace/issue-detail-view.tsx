@@ -357,7 +357,12 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
     setTxIntents(steps.map((step) => step.intentId));
     await sendPreparedCalls(steps, recordTx, user!.walletAddress).catch((reason: unknown) => { setTxIntents(null); throw reason; });
   };
-  const onTxSettled = useCallback(() => { stopChain(); void load(); }, [stopChain, load]);
+  const cancelRelease = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (releaseTarget) cancelRelease.current?.focus(); }, [releaseTarget]);
+  const onTxSettled = useCallback((settled: "CONFIRMED" | "FAILED") => {
+    stopChain(); void load();
+    if (settled === "CONFIRMED") setTxIntents(null);
+  }, [stopChain, load]);
 
   // Uploads one file for this task and returns its attachment id; the server checks the uploader's role in the task.
   const attachFile = async (file: File, purpose: "DELIVERY" | "EVIDENCE") => {
@@ -1201,7 +1206,7 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
                             <dt>Paid from your escrow</dt><dd className="mono" data-testid="release-total">{clientTotal} {issue.token.symbol}</dd>
                           </dl>
                           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-                            <button type="button" className="btn btn-o btn-sm" onClick={() => setReleaseTarget(null)}>Cancel</button>
+                            <button type="button" className="btn btn-o btn-sm" ref={cancelRelease} onClick={() => setReleaseTarget(null)}>Cancel</button>
                             <button type="button" className="btn btn-ok btn-sm" onClick={confirmRelease}>Confirm release</button>
                           </div>
                         </div>
