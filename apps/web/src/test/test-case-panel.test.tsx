@@ -84,3 +84,66 @@ it("lets only the owner of an open issue check scope and shows the result", asyn
   fireEvent.click(screen.getByRole("button", { name: "Check my scope" }));
   expect(await screen.findByText("AI is unavailable, try again later")).toBeInTheDocument();
 });
+
+describe("verified bug test generation", () => {
+  const source = { status: "READY", framework: "VITEST", fileTree: [{ path: "src/fee.ts" }], repoUrl: null, ref: null, commitSha: null, error: null };
+  const brief = { kind: "BUG", actual: "The fee is too low.", expected: "The fee is two and a half.", steps: ["Call fee"], focusFiles: ["src/fee.ts"], examples: [{ id: "EX-1", input: "fee(100)", actual: "1.8", expected: "2.5" }] };
+  const criterion = {
+    id: "tc1", title: "Fee works", description: "Verify fee", given: "100", when: "calculating fee",
+    bddThen: "returns 2.5", isEdgeCase: false, priority: "NORMAL", source: "AI", isApproved: false,
+    testCode: "locked test code", testFilePath: "__bloodyroar__/fee.test.ts", baseStatus: "failed", expectBaseFail: true,
+    baseFailureKind: "ASSERTION", criterionRef: "EX-1", validation: JSON.stringify({ evidence: "2", rerun: "stable" }),
+  };
+  function show(status: string | null, reloadCases?: Promise<{ testCases: typeof criterion[] }>) {
+    let caseRequests = 0;
+    const run = {
+      id: "test-run", status, stage: "REPAIRING", repairAttempt: 1, error: null,
+      examples: JSON.stringify([{ id: "EX-1", status: status === "DONE" ? "verified" : "checking" }]),
+      needsInfo: JSON.stringify(status === "NEEDS_INFO" ? [{ exampleId: "EX-1", received: "2", clientActual: "1.8" }] : []),
+    };
+    request.mockImplementation(async (query: string) => {
+      if (query.includes("TaskTestCases")) return ++caseRequests > 1 && reloadCases ? reloadCases : { testCases: [criterion] };
+      if (query.includes("IssueBrief")) return { issueBrief: JSON.stringify(brief) };
+      if (query.includes("StartTestGeneration")) return { startTestGeneration: { ...run, status: "QUEUED" } };
+      if (query.includes("CancelTestGeneration")) return { cancelTestGeneration: true };
+      if (query.includes("LatestTestGeneration")) return { testGenRun: status ? run : null };
+      throw new Error(`Unexpected query: ${query}`);
+    });
+    render(<TestCasePanel issueId="verified" owner issueStatus="OPEN" category="BUG_FIX" source={source} />);
+  }
+
+  it("shows stages and examples while running, hides approval and cancels the run", async () => {
+    show("RUNNING");
+    expect(await screen.findByText("Fixing tests (1/2)")).toBeVisible();
+    expect(screen.getByText(/EX-1.*fee\(100\)/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    expect(screen.queryByText("locked test code")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel generation" }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith(expect.stringContaining("CancelTestGeneration"), { issueId: "verified" }));
+  });
+
+  it("shows both observed and declared values when the brief needs clarification", async () => {
+    show("NEEDS_INFO");
+    expect(await screen.findByText(/EX-1 returns 2, but your brief says 1\.8/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Edit brief" })).toBeVisible();
+  });
+
+  it("reloads verified cases and shows evidence for approval", async () => {
+    let finish!: (value: { testCases: typeof criterion[] }) => void;
+    show("DONE", new Promise((resolve) => { finish = resolve; }));
+    expect(await screen.findByText("Loading verified tests…")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    await act(async () => finish({ testCases: [criterion] }));
+    expect(await screen.findByText(/EX-1 · On current code: 2 · fails as expected/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+    await waitFor(() => expect(request.mock.calls.filter(([query]) => String(query).includes("TaskTestCases"))).toHaveLength(2));
+  });
+
+  it("starts verified generation after a brief is saved", async () => {
+    show(null);
+    const generate = await screen.findByRole("button", { name: "Generate with AI" });
+    await waitFor(() => expect(generate).toBeEnabled());
+    fireEvent.click(generate);
+    await waitFor(() => expect(request).toHaveBeenCalledWith(expect.stringContaining("StartTestGeneration"), { issueId: "verified" }));
+  });
+});

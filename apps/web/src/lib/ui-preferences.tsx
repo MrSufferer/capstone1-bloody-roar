@@ -111,7 +111,7 @@ const messages = {
     profileDetailsStored: "Bloody-Roar stores these details and shows them to people on your bounties.",
     wallet: "Wallet",
     noExternalCredentials: "No external credentials yet. EAS attestations will appear once that integration is on.",
-    platformReputationExplanation: "Reputation is the score from platform reviews. EAS attestations are separate signed credentials other apps can verify.",
+    platformReputationExplanation: "Reputation combines the average platform rating with points from credentials verified by the platform. EAS attestations are separate signed credentials.",
   },
 } as const;
 

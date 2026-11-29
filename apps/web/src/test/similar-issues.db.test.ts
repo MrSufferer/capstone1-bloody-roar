@@ -11,7 +11,7 @@ import { detectSimilarIssues, findSimilarCandidates } from "../lib/services/simi
 import { execute, loadSchema } from "./graphql-execute";
 
 const hex = (n: number) => `0x${randomBytes(n).toString("hex")}`;
-const answer = (text: string) => vi.fn(async (_input: unknown): Promise<AICompletion> => ({ text, model: "mock", provider: "mock", latencyMs: 1, promptTokens: null, completionTokens: null, status: "SUCCESS" }));
+const answer = (text: string) => vi.fn(async (_input: unknown): Promise<AICompletion> => ({ text, model: "mock", provider: "mock", latencyMs: 1, promptTokens: null, completionTokens: null, cacheHitTokens: null, status: "SUCCESS" }));
 const LOGIN_BUG = "The wallet login button spins forever after the SIWE signature on Safari because the nonce cookie is dropped.";
 
 describe.skipIf(!process.env.TEST_DATABASE_URL)("similar issue detection on test database", () => {

@@ -7,8 +7,8 @@ import { graphqlRequest } from "@/lib/graphql-client";
 import { useAuthStore } from "@/lib/store/use-auth-store";
 import { Avatar } from "@/components/ui/avatar";
 
-const QUERY = `query PublicProfile($id: ID!) { user(id: $id) { id name avatar bio skills location role walletAddress reputationScore completedTaskCount disputesLost isGithubVerified githubUsername githubUrl linkedinUrl portfolioUrl } }`;
-type User = { id: string; name: string | null; avatar: string | null; bio: string | null; skills: string[]; location: string | null; role: string; walletAddress: string; reputationScore: number; completedTaskCount: number; disputesLost: number; isGithubVerified: boolean; githubUsername: string | null; githubUrl: string | null; linkedinUrl: string | null; portfolioUrl: string | null };
+const QUERY = `query PublicProfile($id: ID!) { user(id: $id) { id name avatar bio skills location role walletAddress reputationScore completedTaskCount disputesLost isGithubVerified githubUsername githubUrl linkedinUrl portfolioUrl credentials { id kind title issuer } } }`;
+type User = { id: string; name: string | null; avatar: string | null; bio: string | null; skills: string[]; location: string | null; role: string; walletAddress: string; reputationScore: number; completedTaskCount: number; disputesLost: number; isGithubVerified: boolean; githubUsername: string | null; githubUrl: string | null; linkedinUrl: string | null; portfolioUrl: string | null; credentials: Array<{ id: string; kind: string; title: string; issuer: string }> };
 
 export function PublicProfileView({ userId }: { userId: string }) {
   const me = useAuthStore((s) => s.user);
@@ -46,12 +46,21 @@ export function PublicProfileView({ userId }: { userId: string }) {
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          <div className="rounded-lg bg-[var(--surface-2)] p-3"><small className="text-[var(--ink-3)]">Reputation</small><div className="font-bold flex items-center gap-1"><Star className="w-4 h-4" />{u.reputationScore.toFixed(1)}</div></div>
+          <div className="rounded-lg bg-[var(--surface-2)] p-3"><small className="text-[var(--ink-3)]">Reputation</small><div className="font-bold flex items-center gap-1"><Star className="w-4 h-4" />{u.reputationScore.toFixed(1)} / 6</div></div>
           <div className="rounded-lg bg-[var(--surface-2)] p-3"><small className="text-[var(--ink-3)]">Completed bounties</small><div className="font-bold flex items-center gap-1"><CheckCircle2 className="w-4 h-4" />{u.completedTaskCount}</div></div>
           <div className="rounded-lg bg-[var(--surface-2)] p-3"><small className="text-[var(--ink-3)]">Disputes lost</small><div className="font-bold">{u.disputesLost}</div></div>
         </div>
 
         {u.bio && <p className="text-sm whitespace-pre-wrap">{u.bio}</p>}
+        {u.credentials?.length > 0 && <section>
+          <h2 className="mb-2 text-sm font-semibold">Verified credentials</h2>
+          <ul className="divide-y divide-[var(--line)]">
+            {u.credentials.map((credential) => <li key={credential.id} className="break-words py-2 text-sm">
+              <p className="font-medium">{credential.title}</p>
+              <p className="text-[var(--ink-3)]"><span className="capitalize">{credential.kind.toLowerCase()}</span> · {credential.issuer}</p>
+            </li>)}
+          </ul>
+        </section>}
         {u.skills.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
             {u.skills.map((s) => <Link key={s} href={`/marketplace?skills=${encodeURIComponent(s)}`} className="gs-tag text-xs">{s}</Link>)}
