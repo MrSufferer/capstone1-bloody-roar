@@ -1,17 +1,17 @@
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { IssueDetailView } from "../components/marketplace/issue-detail-view";
 
-const { request, session } = vi.hoisted(() => ({ request: vi.fn(), session: { user: { id: "client", role: "CLIENT", walletAddress: "0x1111111111111111111111111111111111111111" } } }));
+const { request, session, uploadFile } = vi.hoisted(() => ({ request: vi.fn(), uploadFile: vi.fn(), session: { user: { id: "client", role: "CLIENT", walletAddress: "0x1111111111111111111111111111111111111111" } } }));
 vi.mock("../lib/graphql-client", async (original) => ({ ...await original<object>(), graphqlRequest: request }));
+vi.mock("../lib/upload", () => ({ uploadFile }));
 vi.mock("../lib/store/use-auth-store", () => ({ useAuthStore: (selector: (state: typeof session) => unknown) => selector(session) }));
-vi.mock("../lib/ui-preferences", () => ({ useUiPreferences: () => ({ theme: "light" }) }));
+vi.mock("../lib/ui-preferences", () => ({ useUiPreferences: () => ({ theme: "light", t: (key: string) => key === "comments" ? "Discussion" : key }) }));
 vi.mock("socket.io-client", () => ({ io: () => ({ emit: vi.fn(), on: vi.fn(), disconnect: vi.fn() }) }));
 vi.mock("../components/issues/source-panel", () => ({ SourcePanel: () => null }));
 vi.mock("../components/issues/test-run-panel", () => ({ TestRunPanel: () => null }));
-vi.mock("../components/marketplace/issue-comments", () => ({ IssueComments: () => null }));
 vi.mock("../components/chat/chat-room", () => ({ IssueChatRoom: () => null }));
 
 const headline = "This bounty has no automated checks.";
@@ -20,8 +20,8 @@ const person = (id: string) => ({ id, name: id, walletAddress: "0x11111111111111
 const criterion = { id: "case", title: "Addition works", description: "Verify addition", given: "two numbers", when: "adding", bddThen: "returns sum", isEdgeCase: false, priority: "NORMAL", isApproved: false, testCode: "test()", testFilePath: "__bloodyroar__/sum.test.ts", baseStatus: "passed", expectBaseFail: false };
 let noChecks: boolean;
 let cases: Array<typeof criterion>;
-function renderIssue(queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
-  return render(<QueryClientProvider client={queryClient}><IssueDetailView issueId="issue" /></QueryClientProvider>);
+function renderIssue(queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }), discussion?: string) {
+  return render(<QueryClientProvider client={queryClient}><IssueDetailView issueId="issue" discussion={discussion} /></QueryClientProvider>);
 }
 async function showIssue() {
   await act(async () => { renderIssue(); });
@@ -46,10 +46,136 @@ beforeEach(() => {
     if (query.includes("MyApplications")) return { myApplications: [] };
     if (query.includes("TaskSubmissions")) return { submissions: [] };
     if (query.includes("UnreadMessages")) return { unreadMessageCount: 0 };
+    if (query.includes("UnreadDiscussion")) return { unreadNotificationIds: ["notice"] };
+    if (query.includes("MarkDiscussionRead")) return { markAllNotificationsRead: 1 };
+    if (query.includes("query IssueComments")) return { issueComments: [{ id: "comment-1", body: "Are decimals in scope?", createdAt: "2026-11-17T00:00:00Z", user: person("developer") }] };
     throw new Error(`Unexpected query: ${query}`);
   });
 });
 afterEach(cleanup);
+
+describe("workroom discussion and bounty management", () => {
+  it("shows the abbreviated fee in the escrow summary", async () => {
+    await showIssue();
+    const escrow = await screen.findByRole("region", { name: "Escrow summary" });
+    expect(within(escrow).getByText("10% fee · client pays")).toBeVisible();
+    expect(screen.queryByText("10% platform fee paid by the client")).not.toBeInTheDocument();
+  });
+
+  it("shows a profile avatar with the comment and falls back to the wallet when the profile is empty", async () => {
+    const handler = request.getMockImplementation()!;
+    request.mockImplementation(async (query: string) => {
+      if (query.includes("query IssueComments")) return { issueComments: [
+        { id: "named-comment", body: "Use decimals.", createdAt: "2026-11-17T00:00:00Z", user: { ...person("client"), name: "Kiho", avatar: "/kiho.png" } },
+        { id: "wallet-comment", body: "What precision?", createdAt: "2026-11-17T00:00:00Z", user: { ...person("developer"), name: null, avatar: null } },
+      ] };
+      return handler(query);
+    });
+    await showIssue();
+    const named = (await screen.findByText("Use decimals.")).closest("article");
+    expect(named?.querySelector("img")).toHaveAttribute("src", "/kiho.png");
+    expect(named).toHaveTextContent("Kiho");
+    expect(named).toHaveTextContent("Owner");
+    expect(named?.querySelector("time")).toHaveAttribute("datetime", "2026-11-17T00:00:00Z");
+    const wallet = screen.getByText("What precision?").closest("article");
+    expect(wallet?.querySelector("[aria-hidden='true']")).toHaveTextContent("1");
+    expect(wallet).toHaveTextContent("0x1111…1111");
+  });
+
+  it("puts Discussion before the collapsed management controls and opens them from the owner menu", async () => {
+    await showIssue();
+    const discussion = await screen.findByRole("heading", { name: "Discussion" });
+    expect(screen.getByText("Are decimals in scope?")).toBeVisible();
+    const summary = screen.getByText("Source & checks");
+    expect(discussion.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(summary.closest("details")).not.toHaveAttribute("open");
+    fireEvent.click(screen.getByLabelText("Manage bounty"));
+    fireEvent.click(screen.getByRole("button", { name: "Manage source & checks" }));
+    expect(summary.closest("details")).toHaveAttribute("open");
+    fireEvent.click(screen.getByLabelText("Manage bounty"));
+    fireEvent.click(screen.getByRole("button", { name: "Edit bounty" }));
+    expect(screen.getByRole("heading", { name: "Edit Bounty" })).toBeVisible();
+  });
+
+  it("links the unread count to Discussion and marks the displayed notifications read", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderIssue(client);
+    await screen.findByText("Are decimals in scope?");
+    const handler = request.getMockImplementation()!;
+    request.mockImplementation(async (query: string) => {
+      if (query.includes("UnreadDiscussion")) return { unreadNotificationIds: ["notice", "next-notice"] };
+      if (query.includes("query IssueComments")) {
+        const { issueComments } = await handler(query);
+        return { issueComments: [...issueComments, { ...issueComments[0], id: "comment-2", body: "What about rounding?" }] };
+      }
+      return handler(query);
+    });
+    await act(async () => { await client.invalidateQueries({ queryKey: ["notifications", "client"] }); });
+    await screen.findByText("What about rounding?");
+    fireEvent.click(await screen.findByRole("button", { name: /Discussion \(2\).*2 new/ }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Discussion" })).toHaveFocus());
+    expect(request).toHaveBeenCalledWith(expect.stringContaining("MarkDiscussionRead"), { ids: ["notice", "next-notice"] });
+  });
+
+  it("posts a reply under the selected comment and preserves the new-comment draft", async () => {
+    const handler = request.getMockImplementation()!;
+    request.mockImplementation(async (query: string) => {
+      if (query.includes("mutation AddIssueComment")) return { createIssueComment: { id: "reply-1", parentId: "comment-1", body: "Yes, two places.", createdAt: "2026-11-17T00:01:00Z", user: person("client") } };
+      return handler(query);
+    });
+    await showIssue();
+    fireEvent.change(screen.getByRole("textbox", { name: "commentPlaceholder" }), { target: { value: "Keep this draft." } });
+    fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
+    const replyField = screen.getByRole("textbox", { name: "Write a reply…" });
+    expect(replyField).toHaveFocus();
+    fireEvent.change(replyField, { target: { value: "Yes, two places." } });
+    fireEvent.click(screen.getByRole("button", { name: "Post reply" }));
+    const thread = await screen.findByRole("group", { name: "Replies" });
+    expect(within(thread).getByText("Yes, two places.")).toBeVisible();
+    expect(request).toHaveBeenCalledWith(expect.stringContaining("mutation AddIssueComment"), { input: { issueId: "issue", body: "Yes, two places.", parentId: "comment-1" } });
+    expect(screen.getByRole("textbox", { name: "commentPlaceholder" })).toHaveValue("Keep this draft.");
+  });
+
+  it("focuses the exact reply when opened from a Bell link", async () => {
+    const handler = request.getMockImplementation()!;
+    request.mockImplementation(async (query: string) => {
+      if (query.includes("query IssueComments")) {
+        const { issueComments } = await handler(query);
+        return { issueComments: [...issueComments, { ...issueComments[0], id: "reply-1", parentId: "comment-1", body: "Round to two places." }] };
+      }
+      return handler(query);
+    });
+    renderIssue(undefined, "reply-1");
+    const comment = await screen.findByText("Round to two places.");
+    await waitFor(() => expect(comment.closest("article")).toHaveFocus());
+    expect(within(screen.getByRole("group", { name: "Replies" })).getByText("Round to two places.")).toBe(comment);
+  });
+
+  it("previews attached images outside the reply text and only posts images still in the draft", async () => {
+    uploadFile.mockImplementation(async (file: File) => ({ fileUrl: `/api/uploads?key=${file.name}` }));
+    const handler = request.getMockImplementation()!;
+    request.mockImplementation(async (query: string, variables?: { input: { body: string } }) => {
+      if (query.includes("mutation AddIssueComment")) return { createIssueComment: { id: "reply-1", parentId: "comment-1", body: variables?.input.body, createdAt: "2026-11-17T00:01:00Z", user: person("client") } };
+      return handler(query);
+    });
+    await showIssue();
+    fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
+    const replyField = screen.getByRole("textbox", { name: "Write a reply…" });
+    fireEvent.change(replyField, { target: { value: "Here is the screenshot." } });
+    fireEvent.paste(replyField, { clipboardData: { files: [new File(["image"], "pasted.png", { type: "image/png" })] } });
+    expect(await screen.findByRole("img", { name: "pasted.png" })).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Add image"), { target: { files: [new File(["image"], "chosen.png", { type: "image/png" })] } });
+    expect(await screen.findByRole("img", { name: "chosen.png" })).toBeVisible();
+    expect(replyField).toHaveValue("Here is the screenshot.");
+    fireEvent.click(screen.getByRole("button", { name: "Remove pasted.png" }));
+    expect(screen.queryByRole("img", { name: "pasted.png" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Post reply" }));
+    expect(await screen.findByRole("img", { name: "Attached" })).toHaveAttribute("src", "/api/uploads?key=chosen.png");
+    expect(request).toHaveBeenCalledWith(expect.stringContaining("mutation AddIssueComment"), {
+      input: { issueId: "issue", parentId: "comment-1", body: "Here is the screenshot.\n![image](/api/uploads?key=chosen.png)" },
+    });
+  });
+});
 
 describe("automated checks warning on the issue page", () => {
   it.each(["client", "developer"])("shows the warning and explanation for the %s across tabs", async (viewer) => {
@@ -156,7 +282,7 @@ describe("automated checks warning on the issue page", () => {
 });
 
 describe("approving a delivery", () => {
-  it("does not offer release when the submission has no delivery hash", async () => {
+  it("opens the delivery to review from the sidebar and disables release without a delivery hash", async () => {
     const handler = request.getMockImplementation()!;
     request.mockImplementation(async (query: string) => {
       if (query.includes("query IssueDetail") || query.includes("query IssueActions")) {
@@ -167,7 +293,7 @@ describe("approving a delivery", () => {
     });
     await showIssue();
     await screen.findByText("Fix addition");
-    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: /delivery/i })); });
+    fireEvent.click(screen.getByRole("button", { name: "Review delivery" }));
     expect(await screen.findByRole("button", { name: "Approve delivery" })).toBeDisabled();
   });
 });

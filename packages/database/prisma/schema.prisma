@@ -117,6 +117,7 @@ enum NotificationType {
   DEADLINE_APPROACHING
   PR_MERGED // Client: linked pull request was merged (GitHub webhook)
   SIMILAR_ISSUE_POSTED // Dev: a new bounty looks like an issue you fixed (US-107)
+  ISSUE_COMMENT_POSTED
 }
 
 enum MessageType {
@@ -230,7 +231,7 @@ model User {
   isGithubVerified           Boolean @default(false)
 
   // Reputation
-  reputationScore    Float  @default(0) // Off-chain aggregate (from Review)
+  reputationScore    Float  @default(0) // Review average plus verified credential bonus
   completedTaskCount Int    @default(0)
   disputesLost       Int    @default(0) // Disputes this user raised and lost outright (US-50)
   passportScore      Float? // Gitcoin Passport score (anti-Sybil, v2)
@@ -260,6 +261,7 @@ model User {
   reviewsReceived  Review[]       @relation("ReviewDeveloper")
   submissions      Submission[]
   attestations     Attestation[]
+  credentials      Credential[]
   issueComments    IssueComment[]
   conversationMemberships ConversationParticipant[]
   issueViews       IssueView[]
@@ -642,6 +644,39 @@ model Review {
   @@map("reviews")
 }
 
+enum CredentialKind {
+  CERTIFICATE
+  CERTIFICATION
+  EXPERIENCE
+  AWARD
+}
+
+enum CredentialStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+  REVOKED
+}
+
+model Credential {
+  id           String           @id @default(cuid())
+  developerId  String
+  developer    User             @relation(fields: [developerId], references: [id], onDelete: Cascade)
+  kind         CredentialKind
+  title        String
+  issuer       String
+  evidenceUrl  String
+  status       CredentialStatus @default(PENDING)
+  reviewedById String?
+  reviewedAt   DateTime?
+  createdAt    DateTime         @default(now())
+
+  @@unique([developerId, evidenceUrl])
+  @@index([developerId, status])
+  @@index([status, createdAt, id])
+  @@map("credentials")
+}
+
 // IssueComment — public discussion and clarifying questions on a bounty
 model IssueComment {
   id        String   @id @default(cuid())
@@ -650,11 +685,15 @@ model IssueComment {
   issue     Issue    @relation(fields: [issueId], references: [id], onDelete: Cascade)
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parentId  String?
+  parent    IssueComment? @relation("IssueCommentReplies", fields: [parentId], references: [id], onDelete: SetNull)
+  replies   IssueComment[] @relation("IssueCommentReplies")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([issueId, createdAt])
   @@index([userId])
+  @@index([parentId])
   @@map("issue_comments")
 }
 

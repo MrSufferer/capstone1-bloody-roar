@@ -51,7 +51,7 @@ const DELETE_TEST_CASE = `mutation DeleteTestCase($id: ID!) { deleteTestCase(id:
 const emptyDraft: TestCaseDraft = { title: "", description: "", given: "", when: "", then: "", priority: "NORMAL", isEdgeCase: false };
 const fieldClass = "w-full rounded-md border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-2.5 py-2 text-xs leading-5 outline-none focus:border-[hsl(var(--primary)/0.5)]";
 
-export function TestCasePanel({ issueId, owner, issueStatus, category, source, onExecutableChange }: { onExecutableChange?: (value: boolean) => void; issueId: string; owner: boolean; issueStatus: string; category?: string; source?: Source | null }) {
+export function TestCasePanel({ issueId, owner, issueStatus, category, source, onExecutableChange, onApprovedCountChange }: { onExecutableChange?: (value: boolean) => void; onApprovedCountChange?: (count: number | null) => void; issueId: string; owner: boolean; issueStatus: string; category?: string; source?: Source | null }) {
   const [codeDrafts, setCodeDrafts] = useState<Record<string, { code: string; path: string; expectBaseFail: boolean }>>({});
   const [testCases, setTestCases] = useState<TestCase[]>([]);
   const [loading, setLoading] = useState(true);
@@ -153,8 +153,14 @@ export function TestCasePanel({ issueId, owner, issueStatus, category, source, o
   }, [issueId, owner, source?.status, setError]);
 
   useEffect(() => {
-    if (!loading && !loadFailed) onExecutableChange?.(testCases.some((c) => c.isApproved && Boolean(c.testCode)));
-  }, [testCases, onExecutableChange, loading, loadFailed]);
+    if (loading || loadFailed) {
+      onApprovedCountChange?.(null);
+      return;
+    }
+    const approved = testCases.filter((testCase) => testCase.isApproved);
+    onApprovedCountChange?.(approved.length);
+    onExecutableChange?.(approved.some((testCase) => Boolean(testCase.testCode)));
+  }, [testCases, onExecutableChange, onApprovedCountChange, loading, loadFailed]);
   useEffect(() => {
     if (!testCases.some((c) => c.testCode && !c.baseStatus)) return;
     const timer = setInterval(() => { void graphqlRequest<{ testCases: TestCase[] }>(TEST_CASES_QUERY, { issueId }).then((r) => setTestCases(r.testCases)).catch(() => undefined); }, 5000);

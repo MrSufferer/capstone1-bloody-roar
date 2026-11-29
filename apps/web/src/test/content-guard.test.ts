@@ -23,6 +23,8 @@ function fakeDb(issue: Record<string, unknown> = openIssue) {
       findUnique: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: "application-1", status: "PENDING" }),
     },
+    issueComment: { create: vi.fn().mockResolvedValue({ id: "comment-1", body: "", createdAt: new Date() }) },
+    notification: { create: vi.fn().mockResolvedValue({}) },
   };
   return {
     issue: {
@@ -32,8 +34,7 @@ function fakeDb(issue: Record<string, unknown> = openIssue) {
     token: {
       findUnique: vi.fn().mockResolvedValue({ id: "token-1", symbol: "USDC", decimals: 6, isActive: true, chainId: ACTIVE_CHAIN_ID }),
     },
-    issueComment: { create: vi.fn().mockResolvedValue({ id: "comment-1", body: "", createdAt: new Date() }) },
-    notification: { create: vi.fn().mockResolvedValue({}) },
+    notification: tx.notification,
     $transaction: vi.fn(async (fn: (client: typeof tx) => unknown) => fn(tx)),
     tx,
   };
@@ -80,9 +81,12 @@ describe("content guard on stored user text", () => {
     );
 
     expect(result.errors).toBeUndefined();
-    const saved = db.issueComment.create.mock.calls[0]?.[0].data.body as string;
+    const saved = db.tx.issueComment.create.mock.calls[0]?.[0].data.body as string;
     expect(saved).toContain("[REDACTED]");
     expect(saved).not.toContain(key);
+    const preview = db.notification.create.mock.calls[0]?.[0].data.body as string;
+    expect(preview).toContain("[REDACTED]");
+    expect(preview).not.toContain(key);
   });
 
   it("masks a key in an edited bounty description before saving it", async () => {
