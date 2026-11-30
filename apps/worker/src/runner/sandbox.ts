@@ -60,7 +60,8 @@ export function dependencyCacheDir(snapshotDir: string, sha256: string, framewor
 async function docker(work: string, framework: SandboxSource["framework"], script: string, network: "none" | "bridge", timeout: number) {
   const name = `br-${randomUUID()}`;
   const image = framework === "VITEST" ? runnerImage : "python:3.12-slim";
-  const args = ["docker", "run", "--rm", "--name", name, "--network", network, "--memory", "2g", "--cpus", "2", "--pids-limit", "256", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only", "--tmpfs", "/tmp:rw,nosuid,size=256m", "--user", "1000:1000", "-e", "HOME=/tmp", "-e", "PYTHONPATH=/work/.br-deps:/work/src", "-v", `${work}:/work`, "-w", "/work", image, "sh", "-c", script];
+  const uid = process.getuid?.(), user = uid ? `${uid}:${process.getgid?.() || 1000}` : "1000:1000";
+  const args = ["docker", "run", "--rm", "--name", name, "--network", network, "--memory", "2g", "--cpus", "2", "--pids-limit", "256", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only", "--tmpfs", "/tmp:rw,nosuid,size=256m", "--user", user, "-e", "HOME=/tmp", "-e", "PYTHONPATH=/work/.br-deps:/work/src", "-v", `${work}:/work`, "-w", "/work", image, "sh", "-c", script];
   try {
     return await command(args, work, timeout);
   } finally {

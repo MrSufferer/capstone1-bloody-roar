@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { validTestPath } from "@bloody-roar/shared/test-runner";
@@ -36,6 +36,25 @@ test.skipIf(!process.env.DOCKER_TESTS)("a passing test added by the patch cannot
     expect(result.results).toMatchObject([{ testCaseId: "red", status: "failed" }, { testCaseId: "clean", status: "passed" }]);
     expect(result.log).not.toContain("EVIL_TEST_EXECUTED");
   } finally { await rm(root, { recursive: true, force: true }); }
+}, 300_000);
+test.skipIf(!process.env.DOCKER_TESTS)("sandbox runs as the worker user and removes the dependencies it installs", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "br-owner-")), source = path.join(root, "source"), runs = path.join(root, "runs");
+  const previous = process.env.TMPDIR;
+  const [uid, gid] = process.getuid?.() ? [process.getuid!(), process.getgid?.() || 1000] : [1000, 1000];
+  try {
+    await mkdir(source);
+    await mkdir(runs);
+    await writeFile(path.join(source, "package.json"), JSON.stringify({ type: "module", devDependencies: { vitest: "2.1.9" } }));
+    const snapshotPath = path.join(root, "base.tar.gz");
+    expect((await command(["tar", "czf", snapshotPath, "-C", source, "."], root)).code).toBe(0);
+    process.env.TMPDIR = runs;
+    const result = await runInSandbox({ snapshotPath, framework: "VITEST", installCommand: "", files: [{ id: "owner", path: "__bloodyroar__/owner.test.ts", code: `import {test,expect} from "vitest"; import {mkdirSync,writeFileSync} from "node:fs"; test("[TC:owner] writes as the worker user",()=>{ mkdirSync("node_modules/.br-owner/nested",{recursive:true,mode:0o755}); writeFileSync("node_modules/.br-owner/nested/file","x",{mode:0o644}); expect([process.getuid(),process.getgid()]).toEqual([${uid},${gid}]); });` }] });
+    expect(result.status, result.log).toBe("passed");
+    expect(await readdir(runs)).toEqual([]);
+  } finally {
+    if (previous === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = previous;
+    await rm(root, { recursive: true, force: true });
+  }
 }, 300_000);
 test.skipIf(!process.env.DOCKER_TESTS)("Docker runs base red, fixed patch green, bad patch red and blocks traversal", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "br-docker-fixture-")), source = path.join(root, "source");
