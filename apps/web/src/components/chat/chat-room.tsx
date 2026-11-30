@@ -126,23 +126,27 @@ export function ChatRoom({
     const client = io({ transports: ["websocket", "polling"], withCredentials: true });
     setSocket(client);
     const controller = new AbortController();
-    const loadLatest = (first: boolean) => graphqlRequest<HistoryResponse>(CHAT_QUERY, { conversationId, after: null }, controller.signal)
-      .then((response) => {
-        if (!active) return;
-        const history = response.messages.edges.map(({ node }) => toDisplayMessage(node));
-        const oldest = history[0] && new Date(history[0].createdAt).getTime(), newest = history.at(-1) && new Date(history.at(-1)!.createdAt).getTime();
-        const outsideWindow = (message: DisplayMessage) => oldest !== undefined && newest !== undefined && (new Date(message.createdAt).getTime() < oldest || new Date(message.createdAt).getTime() > newest);
-        setMessages((current) => mergeMessages(history, current.filter(outsideWindow)));
-        if (first) {
-          setHasOlderMessages(response.messages.pageInfo.hasNextPage);
-          setHistoryCursor(response.messages.pageInfo.startCursor ?? null);
-        }
-        const latest = history.at(-1);
-        if (latest) void graphqlRequest(`mutation Read($id: ID!, $message: ID!) { markConversationRead(conversationId: $id, throughMessageId: $message) }`, { id: conversationId, message: latest.id }).catch(() => undefined);
-      })
-      .catch((reason) => {
-        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not load chat history.");
-      });
+    const received: string[] = [];
+    const loadLatest = (first: boolean) => {
+      const since = received.length;
+      return graphqlRequest<HistoryResponse>(CHAT_QUERY, { conversationId, after: null }, controller.signal)
+        .then((response) => {
+          if (!active) return;
+          const history = response.messages.edges.map(({ node }) => toDisplayMessage(node));
+          const fresh = new Set(received.slice(since)), oldest = history[0] && new Date(history[0].createdAt).getTime();
+          const keep = (message: DisplayMessage) => fresh.has(message.id) || (oldest !== undefined && new Date(message.createdAt).getTime() < oldest);
+          setMessages((current) => mergeMessages(history, current.filter(keep)));
+          if (first) {
+            setHasOlderMessages(response.messages.pageInfo.hasNextPage);
+            setHistoryCursor(response.messages.pageInfo.startCursor ?? null);
+          }
+          const latest = history.at(-1);
+          if (latest) void graphqlRequest(`mutation Read($id: ID!, $message: ID!) { markConversationRead(conversationId: $id, throughMessageId: $message) }`, { id: conversationId, message: latest.id }).catch(() => undefined);
+        })
+        .catch((reason) => {
+          if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not load chat history.");
+        });
+    };
 
     client.on("connect", () => {
       if (!active) return;
@@ -171,6 +175,7 @@ export function ChatRoom({
     client.on("message:modified", (message) => { if (active && message.conversationId === conversationId) setMessages((current) => mergeMessages(current, [message])); });
     client.on("message:new", (message) => {
       if (!active || message.conversationId !== conversationId) return;
+      received.push(message.id);
       setMessages((current) => mergeMessages(current, [message]));
       if (document.visibilityState === "visible") void graphqlRequest(`mutation Read($id: ID!, $message: ID!) { markConversationRead(conversationId: $id, throughMessageId: $message) }`, { id: conversationId, message: message.id }).catch(() => undefined);
     });
