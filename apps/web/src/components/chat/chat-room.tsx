@@ -118,6 +118,7 @@ export function ChatRoom({
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const pendingScrollAdjustment = useRef<{ height: number; top: number } | null>(null);
   const stickToBottom = useRef(true);
+  const historyGeneration = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -127,19 +128,16 @@ export function ChatRoom({
     setSocket(client);
     const controller = new AbortController();
     const received: string[] = [];
-    const loadLatest = (first: boolean) => {
-      const since = received.length;
+    const loadLatest = () => {
+      const since = received.length, generation = ++historyGeneration.current;
       return graphqlRequest<HistoryResponse>(CHAT_QUERY, { conversationId, after: null }, controller.signal)
         .then((response) => {
-          if (!active) return;
+          if (!active || generation !== historyGeneration.current) return;
           const history = response.messages.edges.map(({ node }) => toDisplayMessage(node));
-          const fresh = new Set(received.slice(since)), oldest = history[0] && new Date(history[0].createdAt).getTime();
-          const keep = (message: DisplayMessage) => fresh.has(message.id) || (oldest !== undefined && new Date(message.createdAt).getTime() < oldest);
-          setMessages((current) => mergeMessages(history, current.filter(keep)));
-          if (first) {
-            setHasOlderMessages(response.messages.pageInfo.hasNextPage);
-            setHistoryCursor(response.messages.pageInfo.startCursor ?? null);
-          }
+          const fresh = new Set(received.slice(since));
+          setMessages((current) => mergeMessages(history, current.filter((message) => fresh.has(message.id))));
+          setHasOlderMessages(response.messages.pageInfo.hasNextPage);
+          setHistoryCursor(response.messages.pageInfo.startCursor ?? null);
           const latest = history.at(-1);
           if (latest) void graphqlRequest(`mutation Read($id: ID!, $message: ID!) { markConversationRead(conversationId: $id, throughMessageId: $message) }`, { id: conversationId, message: latest.id }).catch(() => undefined);
         })
@@ -180,8 +178,8 @@ export function ChatRoom({
       if (document.visibilityState === "visible") void graphqlRequest(`mutation Read($id: ID!, $message: ID!) { markConversationRead(conversationId: $id, throughMessageId: $message) }`, { id: conversationId, message: message.id }).catch(() => undefined);
     });
 
-    if (kind === "ISSUE_WORK") client.on("escrow:invalidate", () => { if (active) void loadLatest(false); });
-    void loadLatest(true);
+    if (kind === "ISSUE_WORK") client.on("escrow:invalidate", () => { if (active) void loadLatest(); });
+    void loadLatest();
 
     return () => {
       active = false;
@@ -214,7 +212,9 @@ export function ChatRoom({
       };
     }
     try {
+      const generation = historyGeneration.current;
       const response = await graphqlRequest<HistoryResponse>(CHAT_QUERY, { conversationId, after: historyCursor });
+      if (generation !== historyGeneration.current) { pendingScrollAdjustment.current = null; return; }
       const older = response.messages.edges.map(({ node }) => toDisplayMessage(node));
       setMessages((current) => mergeMessages(older, current));
       setHasOlderMessages(response.messages.pageInfo.hasNextPage);

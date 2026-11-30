@@ -77,23 +77,47 @@ describe("chat SYSTEM messages (US-87)", () => {
     expect(screen.queryByText("Thanks")).toBeNull();
   });
 
-  it("keeps earlier pages and socket messages that arrive while the room reloads", async () => {
-    let resolveReload: (value: unknown) => void = () => undefined;
-    let call = 0;
-    request.mockImplementation((query: string, variables: { after: string | null }) => {
+  it("drops the oldest line when it is removed and the page has no older messages", async () => {
+    let pageNodes = [node("s1", "Escrow funded", "SYSTEM", "2026-11-27T10:01:00Z"), node("m1", "Thanks", "TEXT", "2026-11-27T12:00:00Z")];
+    request.mockImplementation(async (query: string) => query.includes("TaskMessages") ? page(...pageNodes) : {});
+    await act(async () => { render(<ChatRoom issueId="issue" conversationId="conv" kind="ISSUE_WORK" />); });
+    expect(await screen.findByText("Escrow funded")).toBeInTheDocument();
+    pageNodes = pageNodes.slice(1);
+    await act(async () => { handlers.get("escrow:invalidate")?.({ escrowId: "esc", projectionVersion: 3 }); });
+    expect(screen.queryByText("Escrow funded")).toBeNull();
+    expect(screen.getByText("Thanks")).toBeInTheDocument();
+  });
+
+  it("loads earlier messages from the reloaded cursor when the removed line was the cursor", async () => {
+    let removed = false;
+    const latest = () => ({ messages: { ...page(...(removed ? [] : [node("s1", "Escrow funded", "SYSTEM", "2026-11-27T10:01:00Z")]), node("m1", "Thanks", "TEXT", "2026-11-27T12:00:00Z")).messages, pageInfo: { hasNextPage: true, startCursor: removed ? "m1" : "s1" } } });
+    request.mockImplementation(async (query: string, variables: { after: string | null }) => !query.includes("TaskMessages") ? {} : variables.after ? page(node("m0", "Earlier", "TEXT", "2026-11-27T09:00:00Z")) : latest());
+    await act(async () => { render(<ChatRoom issueId="issue" conversationId="conv" kind="ISSUE_WORK" />); });
+    expect(await screen.findByText("Escrow funded")).toBeInTheDocument();
+    removed = true;
+    await act(async () => { handlers.get("escrow:invalidate")?.({ escrowId: "esc", projectionVersion: 3 }); });
+    await act(async () => { screen.getByText("Load earlier messages").click(); });
+    expect(request).toHaveBeenLastCalledWith(expect.stringContaining("TaskMessages"), { conversationId: "conv", after: "m1" });
+    expect(await screen.findByText("Earlier")).toBeInTheDocument();
+    expect(screen.queryByText("Escrow funded")).toBeNull();
+  });
+
+  it("applies only the newest reload and keeps socket messages that arrive while it runs", async () => {
+    const pending: Array<(value: unknown) => void> = [];
+    let first = true;
+    request.mockImplementation((query: string) => {
       if (!query.includes("TaskMessages")) return Promise.resolve({});
-      if (variables.after) return Promise.resolve(page(node("m0", "Earlier", "TEXT", "2026-11-27T09:00:00Z")));
-      if (call++ === 0) return Promise.resolve({ messages: { ...page(node("m1", "Thanks", "TEXT", "2026-11-27T12:00:00Z"), node("s2", "Funds released", "SYSTEM", "2026-11-27T13:00:00Z")).messages, pageInfo: { hasNextPage: true, startCursor: "m1" } } });
-      return new Promise((resolve) => { resolveReload = resolve; });
+      if (first) { first = false; return Promise.resolve(page(node("m1", "Thanks", "TEXT", "2026-11-27T12:00:00Z"), node("s2", "Funds released", "SYSTEM", "2026-11-27T13:00:00Z"))); }
+      return new Promise((resolve) => { pending.push(resolve); });
     });
     await act(async () => { render(<ChatRoom issueId="issue" conversationId="conv" kind="ISSUE_WORK" />); });
-    await act(async () => { screen.getByText("Load earlier messages").click(); });
-    expect(await screen.findByText("Earlier")).toBeInTheDocument();
+    expect(await screen.findByText("Funds released")).toBeInTheDocument();
+    await act(async () => { handlers.get("escrow:invalidate")?.({ escrowId: "esc", projectionVersion: 4 }); });
     await act(async () => { handlers.get("escrow:invalidate")?.({ escrowId: "esc", projectionVersion: 5 }); });
     await act(async () => { handlers.get("message:new")?.({ ...node("m2", "Just sent", "TEXT", "2026-11-27T14:00:00Z"), senderName: "Client Co" }); });
-    await act(async () => { resolveReload(page(node("m1", "Thanks", "TEXT", "2026-11-27T12:00:00Z"))); });
+    await act(async () => { pending[1]!(page(node("m1", "Thanks", "TEXT", "2026-11-27T12:00:00Z"))); });
+    await act(async () => { pending[0]!(page(node("m1", "Thanks", "TEXT", "2026-11-27T12:00:00Z"), node("s2", "Funds released", "SYSTEM", "2026-11-27T13:00:00Z"))); });
     expect(screen.queryByText("Funds released")).toBeNull();
-    expect(screen.getByText("Earlier")).toBeInTheDocument();
     expect(screen.getByText("Thanks")).toBeInTheDocument();
     expect(screen.getByText("Just sent")).toBeInTheDocument();
   });
