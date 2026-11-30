@@ -79,10 +79,17 @@ bun run --cwd packages/database db:migrate:prod
 bun run --cwd packages/database db:backfill:conversations
 ```
 
+DB demo hoặc staging từng áp migration `20261127120000` ở head cũ của PR #64 còn index
+unique toàn phòng `messages_conversationId_clientMessageId_key`. `db:migrate:prod` áp
+`20261130120000_message_system_client_id_index`, xóa index đó và tạo partial index chỉ cho
+tin SYSTEM. File `20261127120000` đã đổi sau lần áp đó, nên `prisma migrate dev` trên DB local
+như vậy sẽ báo checksum lệch; với DB local, tạo lại DB thay vì sửa tay bảng `_prisma_migrations`.
+
 Image JS có Node 22 để chạy Vitest và Bun để cài package với `--ignore-scripts`.
 Không bật lifecycle scripts cho source upload. Dự án cần native build riêng có
 thể trả ERROR/No result; kết quả đó không được dùng để approve test.
-Container test không có mạng, chạy UID 1000, giới hạn CPU/RAM/PID, root filesystem
+Container test không có mạng, chạy bằng UID:GID của worker (`1000:1000` nếu worker chạy
+bằng root), giới hạn CPU/RAM/PID, root filesystem
 chỉ đọc và chỉ mount thư mục làm việc. Không truyền secret của worker vào Docker.
 
 `SNAPSHOT_DIR` mặc định `.data/snapshots`, tính từ repo root. Web và worker cần
@@ -193,10 +200,11 @@ Máy worker gọi ra ngoài tới:
 | Storage S3 (hoặc tương thích S3) | tải ZIP source đã upload | `AWS_S3_BUCKET`, `S3_ENDPOINT`; bỏ trống thì đọc đĩa local |
 | Webhook cảnh báo | gửi cảnh báo | `ALERT_WEBHOOK_URL`; bỏ trống thì chỉ ghi log |
 | Registry npm, PyPI | **chỉ** bước cài dependency trong container test (`--network bridge`) | không cấu hình được |
+| Provider AI (`api.deepseek.com`, `api.groq.com`, `api.openai.com` hoặc host của `AI_BASE_URL`) | job testgen gọi model từ worker | `DEEPSEEK_API_KEY`, `GROQ_API_KEY`, `OPENAI_API_KEY`, `AI_BASE_URL`; chỉ mở host của provider đã cấu hình |
 
-Worker không gọi API model AI; AI chạy ở web (`AI_BASE_URL`, khóa API của provider).
+Web cũng gọi provider AI cho các tính năng gợi ý, với cùng biến môi trường.
 
-Container test: bước cài dependency có mạng (`bridge`), bước chạy test **không có mạng** (`--network none`), chạy UID 1000, root filesystem chỉ đọc, giới hạn CPU/RAM/PID (`apps/worker/src/runner/sandbox.ts`). Khi deploy thật, chặn egress của container cài dependency tới dải IP nội bộ, loopback và endpoint metadata cloud ở firewall của host.
+Container test: bước cài dependency có mạng (`bridge`), bước chạy test **không có mạng** (`--network none`), chạy bằng UID:GID của worker (`1000:1000` nếu worker là root), root filesystem chỉ đọc, giới hạn CPU/RAM/PID (`apps/worker/src/runner/sandbox.ts`). Khi deploy thật, chặn egress của container cài dependency tới dải IP nội bộ, loopback và endpoint metadata cloud ở firewall của host.
 
 ## Deploy có migration (S-106, US-16)
 
