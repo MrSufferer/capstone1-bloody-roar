@@ -67,3 +67,36 @@ for (const mode of ["done", "needs info", "repair", "cancel", "path collision", 
     }
   }, 300_000);
 }
+
+for (const [mode, literals] of [["rejects", ["2.5", '"2.5"']], ["accepts", ['" 2.5 "']]] as const) {
+  test.skipIf(!process.env.TEST_DATABASE_URL || (mode === "accepts" && !process.env.DOCKER_TESTS))(`${mode} a generated literal for a quoted string example with inner spaces`, async () => {
+    const fixture = await testgenFixture("2", '" 2.5 "');
+    const key = process.env.DEEPSEEK_API_KEY, custom = process.env.AI_BASE_URL;
+    process.env.DEEPSEEK_API_KEY = "test-provider-key";
+    delete process.env.AI_BASE_URL;
+    let call = 0;
+    const bodies: string[] = [];
+    try {
+      await runTestGeneration(fixture.ctx, (input, deps) => completeAI(input, { ...deps, fetcher: async (_url, init) => {
+        bodies.push(String(init?.body));
+        return Response.json({ choices: [{ message: { content: fixtureCompletion("2", "../src/fee", literals[Math.min(call++, literals.length - 1)]) } }], usage: { prompt_tokens: 44, completion_tokens: 32 } });
+      } }));
+      const result = await prisma.testGenRun.findUniqueOrThrow({ where: { id: fixture.run.id } });
+      const cases = await prisma.testCase.findMany({ where: { issueId: fixture.issue.id } });
+      if (mode === "rejects") {
+        expect(result).toMatchObject({ status: "FAILED", sandboxRuns: 0 });
+        expect(result.examples).toEqual([{ id: "EX-1", reason: "STATIC", status: "dropped" }]);
+        expect(bodies[1]).toContain("Test literals do not match the example");
+        expect(cases).toHaveLength(0);
+      } else {
+        expect(result.status, result.error ?? "").toBe("DONE");
+        expect(cases[0]?.testCode).toContain('toEqual(" 2.5 ")');
+      }
+    } finally {
+      if (key === undefined) delete process.env.DEEPSEEK_API_KEY;
+      else process.env.DEEPSEEK_API_KEY = key;
+      if (custom !== undefined) process.env.AI_BASE_URL = custom;
+      await fixture.cleanup();
+    }
+  }, 300_000);
+}

@@ -7,7 +7,7 @@ import { BugBrief, briefHash } from "@bloody-roar/shared/testgen";
 import { command } from "../src/runner/command";
 import type { JobContext } from "../src/runtime/scheduler";
 
-export async function testgenFixture(actual = "2") {
+export async function testgenFixture(actual = "2", expected = "2.5") {
   const root = await mkdtemp(path.join(tmpdir(), "br-testgen-"));
   const wallet = randomUUID();
   const cleanup = async () => {
@@ -30,7 +30,7 @@ export async function testgenFixture(actual = "2") {
       kind: "BUG", actual: "The fee is too low for an amount of 100.",
       expected: "The fee should be 2.5 for an amount of 100.",
       focusFiles: ["src/fee.ts"], steps: ["Call fee(100)"],
-      examples: [{ id: "EX-1", input: "fee(100)", actual, expected: "2.5" }],
+      examples: [{ id: "EX-1", input: "fee(100)", actual, expected }],
     });
     const hash = briefHash(brief);
     const user = await prisma.user.create({ data: { walletAddress: wallet } });
@@ -49,11 +49,11 @@ export async function testgenFixture(actual = "2") {
   }
 }
 
-export function fixtureCompletion(actualLiteral = "2", importPath = "../src/fee") {
+export function fixtureCompletion(actualLiteral = "2", importPath = "../src/fee", expectedLiteral = "2.5") {
   return JSON.stringify({ cases: [{
     exampleId: "EX-1", title: "fee(100) returns 2.5", given: "an amount of 100", when: "fee is calculated",
     then: "the fee is 2.5", testFilePath: "__bloodyroar__/fee.test.ts",
     testCode: `import { test, expect } from "vitest"; import { fee } from "${importPath}"; test("[TC:{{ID}}] fee(100)", () => expect(fee(100)).toEqual(__BR_EXPECT__));`,
-    actualLiteral, expectedLiteral: "2.5",
+    actualLiteral, expectedLiteral,
   }], skipped: [] });
 }
