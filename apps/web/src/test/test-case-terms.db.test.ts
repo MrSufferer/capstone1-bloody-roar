@@ -120,6 +120,29 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("save issue brief on PostgreSQL"
     expect(JSON.parse(String(reload.data?.issueBrief))).toEqual(expected);
   }, 30_000);
 
+  it("unapproves tests generated for an earlier brief, approved ones included, and bumps the terms", async () => {
+    const issue = await prisma.issue.create({ data: { title: "Brief change", description: "Fee is too low", category: "BUG_FIX", clientId: owner.id, tokenId, bountyAmount: 10 } });
+    try {
+      await prisma.sourceSnapshot.create({ data: { issueId: issue.id, status: "READY", framework: "VITEST", fileTree: [{ path: "src/cart.ts", size: 42 }], skeleton: {} } });
+      const brief = (expected: string) => ({ kind: "BUG", actual: "The current fee is too low.", expected: "The expected fee is two and a half.", steps: ["Call fee(100)"], focusFiles: ["src/cart.ts"], examples: [{ id: "EX-1", input: "fee(100)", expected, actual: "2" }] });
+      const save = (value: object) => execute(SAVE, { user: owner, db: prisma }, { id: issue.id, brief: JSON.stringify(value) });
+      expect((await save(brief("2.5"))).data?.saveIssueBrief).toMatchObject({ errors: [] });
+      const first = await prisma.issue.findUniqueOrThrow({ where: { id: issue.id } });
+      const run = await prisma.testGenRun.create({ data: { issueId: issue.id, createdById: owner.id, status: "DONE", briefHash: first.briefHash!, sourceSha256: "hash" } });
+      const base = { issueId: issue.id, description: "Criterion", given: "inputs", when: "fee is calculated", then: "it returns 2.5", isApproved: true };
+      const generated = await prisma.testCase.create({ data: { ...base, title: "Generated", source: "AI", generationRunId: run.id, testCode: "expect(fee(100)).toBe(2.5)", testFilePath: "__bloodyroar__/fee.test.ts", baseStatus: "FAILED", criterionRef: "EX-1" } });
+      const manual = await prisma.testCase.create({ data: { ...base, title: "Manual", source: "MANUAL" } });
+
+      expect((await save(brief("3"))).data?.saveIssueBrief).toMatchObject({ errors: [] });
+
+      expect(await prisma.testCase.findUniqueOrThrow({ where: { id: generated.id } })).toMatchObject({ isApproved: false, baseStatus: null, criterionRef: null });
+      expect(await prisma.testCase.findUniqueOrThrow({ where: { id: manual.id } })).toMatchObject({ isApproved: true });
+      expect((await prisma.issue.findUniqueOrThrow({ where: { id: issue.id } })).termsVersion).toBe(first.termsVersion + 1);
+    } finally {
+      await prisma.issue.deleteMany({ where: { id: issue.id } });
+    }
+  }, 30_000);
+
   it("locks ownership, requires a brief and caps concurrent and daily runs", async () => {
     const issue = await prisma.issue.create({ data: { title: "Rate limit", description: "Verified tests", category: "BUG_FIX", clientId: owner.id, tokenId, bountyAmount: 10 } });
     const call = (user = owner) => execute('mutation($id: String!) { startTestGeneration(issueId: $id) { id status } }', { user, db: prisma }, { id: issue.id });

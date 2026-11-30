@@ -289,6 +289,8 @@ builder.mutationField("saveIssueBrief", (t) => t.field({
       const hash = briefHash(brief);
       if (hash !== issue.briefHash) {
         const approved = await tx.testCase.findFirst({ where: { issueId, isApproved: true }, select: { id: true } });
+        const staleRuns = await tx.testGenRun.findMany({ where: { issueId, briefHash: { not: hash } }, select: { id: true } });
+        await tx.testCase.updateMany({ where: { issueId, source: TestCaseSource.AI, generationRunId: { in: staleRuns.map((run) => run.id) } }, data: { isApproved: false, baseStatus: null, baseFailureKind: null, validation: Prisma.DbNull, criterionRef: null } });
         await tx.issue.update({ where: { id: issueId }, data: { brief, briefHash: hash, ...(approved ? { termsVersion: { increment: 1 } } : {}) } });
       }
       return { ...check, briefHash: hash };
