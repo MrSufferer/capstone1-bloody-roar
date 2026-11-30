@@ -140,6 +140,26 @@ describe("verified bug test generation", () => {
     await waitFor(() => expect(request.mock.calls.filter(([query]) => String(query).includes("TaskTestCases"))).toHaveLength(2));
   });
 
+  it("reloads criteria and the approved count after the brief changes", async () => {
+    let saved = false;
+    const approvedCount = vi.fn();
+    request.mockImplementation(async (query: string) => {
+      if (query.includes("TaskTestCases")) return { testCases: [{ ...criterion, isApproved: !saved }] };
+      if (query.includes("SaveIssueBrief")) { saved = true; return { saveIssueBrief: { errors: [], warnings: [], briefHash: "new" } }; }
+      if (query.includes("IssueBrief")) return { issueBrief: JSON.stringify({ ...brief, actual: "The fee for 100 is 1.8 today.", expected: "The fee for 100 should be 2.5." }) };
+      if (query.includes("LatestTestGeneration")) return { testGenRun: saved ? null : { id: "old-run", status: "DONE", stage: null, repairAttempt: null, error: null, examples: "[]", needsInfo: "[]" } };
+      throw new Error(`Unexpected query: ${query}`);
+    });
+    render(<TestCasePanel issueId="verified" owner issueStatus="OPEN" category="BUG_FIX" source={source} onApprovedCountChange={approvedCount} />);
+    const save = await screen.findByRole("button", { name: "Save brief" });
+    await waitFor(() => expect(save).toBeEnabled());
+    await waitFor(() => expect(screen.getByText("Approved")).toBeInTheDocument());
+    expect(approvedCount).toHaveBeenLastCalledWith(1);
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByText("Approved")).not.toBeInTheDocument());
+    expect(approvedCount).toHaveBeenLastCalledWith(0);
+  });
+
   it("starts verified generation after a brief is saved", async () => {
     show(null);
     const generate = await screen.findByRole("button", { name: "Generate with AI" });

@@ -42,7 +42,7 @@ const control = "mt-1 block w-full rounded-md border border-[var(--line-2)] bg-[
 export function BugBriefForm({ issueId, fileTree, onSaved }: {
   issueId: string;
   fileTree: { path: string }[];
-  onSaved?: (brief: BugBrief | null) => void;
+  onSaved?: (brief: BugBrief | null, changed?: boolean) => void;
 }) {
   const [draft, setDraft] = useState(emptyBrief);
   const [loading, setLoading] = useState(true);
@@ -98,7 +98,7 @@ export function BugBriefForm({ issueId, fileTree, onSaved }: {
       setSaved(Boolean(result.briefHash));
       if (result.briefHash && onSaved) {
         const { issueBrief } = await graphqlRequest<{ issueBrief: string | null }>(BRIEF_QUERY, { issueId });
-        onSaved(issueBrief ? JSON.parse(issueBrief) as BugBrief : null);
+        onSaved(issueBrief ? JSON.parse(issueBrief) as BugBrief : null, true);
       }
     } catch (error) {
       setErrors([error instanceof Error ? error.message : "Could not save the bug brief."]);

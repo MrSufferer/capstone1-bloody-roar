@@ -83,8 +83,10 @@ export function TestCasePanel({ issueId, owner, issueStatus, category, source, o
   const [verifiedCasesReload, setVerifiedCasesReload] = useState(0);
   const loadingVerifiedCases = Boolean(completedRunId && completedRunId !== loadedCompletedRunId);
   const hideCriteria = verifiedFlow && (activeRun || !runLoaded || loadingVerifiedCases);
-  const onBriefSaved = useCallback((brief: BugBrief | null) => {
+  const [casesReload, setCasesReload] = useState(0);
+  const onBriefSaved = useCallback((brief: BugBrief | null, changed = false) => {
     setSavedBrief(brief);
+    if (changed) setCasesReload((count) => count + 1);
     setRunLoaded(false);
     setRunReload((count) => count + 1);
   }, []);
@@ -150,7 +152,7 @@ export function TestCasePanel({ issueId, owner, issueStatus, category, source, o
       .catch(() => { if (active) { setLoadFailed(true); setError("Could not load acceptance criteria. Please refresh and try again."); } })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [issueId, owner, source?.status, setError]);
+  }, [issueId, owner, source?.status, setError, casesReload]);
 
   useEffect(() => {
     if (loading || loadFailed) {
