@@ -84,7 +84,7 @@ const PREPARE_DEPOSIT = `mutation PrepareDeposit($id: ID!) { prepareEscrowDeposi
 const CANCEL_RESERVATION = `mutation CancelReservation($id: ID!) { cancelReservation(reservationId: $id) { id status } }`;
 const RECORD_TX = `mutation RecordTx($id: ID!, $hash: String!) { recordTransactionSubmitted(intentId: $id, txHash: $hash) { id } }`;
 const CREATE_DRAFT = `mutation CreateDraft($issue: ID!, $submission: ID, $description: String!, $pullRequestUrl: String, $commitSha: String, $files: [ID!]) { createSubmissionDraft(issueId: $issue, submissionId: $submission, description: $description, pullRequestUrl: $pullRequestUrl, commitSha: $commitSha, attachmentIds: $files) { id } }`;
-const PREPARE_SUBMIT = `mutation PrepareSubmit($id: ID!) { prepareSubmitWork(submissionId: $id) { intentId method contractAddress data value } }`;
+const PREPARE_SUBMIT = `mutation PrepareSubmit($id: ID!) { prepareSubmitWork(submissionId: $id) { intentId method contractAddress data value expiresAt } }`;
 const PREPARE_RELEASE = `mutation PrepareRelease($id: ID!, $deliveryHash: String!) { prepareReleaseFunds(issueId: $id, deliveryHash: $deliveryHash) { intentId method contractAddress data value } }`;
 const REQUEST_CHANGES = `mutation RequestChanges($id: ID!, $notes: String!) { requestChanges(submissionId: $id, notes: $notes) { changesRequested } }`;
 const CREATE_EVIDENCE = `mutation CreateEvidence($issue: ID!, $statement: String!, $files: [ID!]) { createEvidenceManifest(issueId: $issue, statement: $statement, attachmentIds: $files) { id } }`;
@@ -108,7 +108,7 @@ const SUBMISSIONS_QUERY = `query TaskSubmissions($issueId: String!) { submission
 const recordView = (id: string) =>
   graphqlRequest("mutation RecordIssueView($id: ID!) { recordIssueView(issueId: $id) }", { id }).catch(() => undefined);
 
-type PreparedStep = { intentId: string; method: string; contractAddress: string; data: string; value: string };
+type PreparedStep = { intentId: string; method: string; contractAddress: string; data: string; value: string; expiresAt?: string };
 
 type ReservationRow = { id: string; status: string; chainId: number; contractAddress: string; tokenAddress: string; escrowKey: string; termsHash: string; amountRaw: string; deliveryDeadline: string; clientWallet: string; developerWallet: string };
 
@@ -356,7 +356,9 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
   };
   const sendTracked = async (steps: PreparedStep[]) => {
     setTxIntents(steps.map((step) => step.intentId));
-    await sendPreparedCalls(steps, recordTx, user!.walletAddress).catch((reason: unknown) => { setTxIntents(null); throw reason; });
+    let sent = false;
+    const record: typeof recordTx = async (intentId, txHash) => { await recordTx(intentId, txHash); sent = true; };
+    await sendPreparedCalls(steps, record, user!.walletAddress).catch((reason: unknown) => { if (!sent) setTxIntents(null); throw reason; });
   };
   const cancelRelease = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (releaseTarget) cancelRelease.current?.focus(); }, [releaseTarget]);
@@ -407,7 +409,13 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
   const submitDelivery = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!preparedSubmit) return;
-    setIsWorking(true); setError(null); setNotice(null);
+    setError(null); setNotice(null);
+    if (preparedSubmit.expiresAt && Date.parse(preparedSubmit.expiresAt) <= Date.now()) {
+      setPreparedSubmit(null);
+      setError("This submission expired before you signed it. Prepare it again.");
+      return;
+    }
+    setIsWorking(true);
     try {
       await sendTracked([preparedSubmit]);
       setPreparedSubmit(null);
@@ -416,7 +424,7 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
       setSubmissions(refreshed.submissions);
       setNotice("Work submitted on-chain. The client can review it now.");
       awaitChain();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not submit work."); }
+    } catch (reason) { setPreparedSubmit(null); setError(reason instanceof Error ? reason.message : "Could not submit work."); }
     finally { setIsWorking(false); }
   };
 
