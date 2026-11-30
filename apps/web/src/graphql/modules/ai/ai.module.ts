@@ -26,7 +26,7 @@ export const TestCaseRef = builder.objectRef<GraphQLTestCase>("TestCase").implem
     description: t.exposeString("description"),
     given: t.exposeString("given"),
     when: t.exposeString("when"),
-    then: t.string({ resolve: (testCase) => testCase.bddThen }),
+    bddThen: t.exposeString("bddThen"),
     isEdgeCase: t.exposeBoolean("isEdgeCase"),
     priority: t.expose("priority", { type: TestCasePriorityEnum }),
     source: t.expose("source", { type: TestCaseSourceEnum, nullable: true }),

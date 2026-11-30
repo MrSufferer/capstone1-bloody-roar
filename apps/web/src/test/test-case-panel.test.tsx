@@ -32,7 +32,8 @@ describe("manual acceptance criteria", () => {
     expect(await screen.findByText(item.title)).toBeInTheDocument();
     expect(screen.getByText(item.bddThen)).toBeInTheDocument();
     for (const [query] of request.mock.calls) {
-      expect(query).toContain("bddThen: then");
+      expect(query).toContain("bddThen");
+      expect(query).not.toContain("bddThen: then");
     }
     expect(request).toHaveBeenCalledWith(expect.stringContaining("CreateTestCase"), { input: { issueId: "issue1", title: item.title, description: item.description, given: item.given, when: item.when, then: item.bddThen, priority: "NORMAL", isEdgeCase: false } });
     fireEvent.click(screen.getByText("Approve"));
