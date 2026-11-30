@@ -130,7 +130,9 @@ export function ChatRoom({
       .then((response) => {
         if (!active) return;
         const history = response.messages.edges.map(({ node }) => toDisplayMessage(node));
-        setMessages((current) => mergeMessages(history, current));
+        const oldest = history[0] && new Date(history[0].createdAt).getTime(), newest = history.at(-1) && new Date(history.at(-1)!.createdAt).getTime();
+        const outsideWindow = (message: DisplayMessage) => oldest !== undefined && newest !== undefined && (new Date(message.createdAt).getTime() < oldest || new Date(message.createdAt).getTime() > newest);
+        setMessages((current) => mergeMessages(history, current.filter(outsideWindow)));
         if (first) {
           setHasOlderMessages(response.messages.pageInfo.hasNextPage);
           setHistoryCursor(response.messages.pageInfo.startCursor ?? null);

@@ -47,6 +47,21 @@ describe("chat SYSTEM messages (US-87)", () => {
     expect(screen.getByText("Escrow funded")).toBeInTheDocument();
   });
 
+  it("drops a SYSTEM line the worker removed after a reorg when escrow:invalidate reloads", async () => {
+    let released = true;
+    request.mockImplementation(async (query: string) => query.includes("TaskMessages")
+      ? page(node("s1", "Escrow funded", "SYSTEM", "2026-11-27T10:01:00Z"), ...(released ? [node("s2", "Funds released", "SYSTEM", "2026-11-27T11:00:00Z")] : []), node("m1", "Thanks", "TEXT", "2026-11-27T12:00:00Z"))
+      : {});
+    await act(async () => { render(<ChatRoom issueId="issue" conversationId="conv" kind="ISSUE_WORK" />); });
+    expect(await screen.findByText("Funds released")).toBeInTheDocument();
+    released = false;
+    await act(async () => { handlers.get("escrow:invalidate")?.({ escrowId: "esc", projectionVersion: 3 }); });
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByText("Funds released")).toBeNull();
+    expect(screen.getByText("Escrow funded")).toBeInTheDocument();
+    expect(screen.getByText("Thanks")).toBeInTheDocument();
+  });
+
   it("does not join the task room or listen for escrow updates in an application conversation", async () => {
     request.mockImplementation(async (query: string) => query.includes("TaskMessages") ? page(node("m1", "Hello", "TEXT", "2026-11-27T10:00:00Z")) : {});
     await act(async () => { render(<ChatRoom issueId="issue" conversationId="conv" kind="APPLICATION" />); });
