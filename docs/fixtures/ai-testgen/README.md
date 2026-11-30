@@ -4,10 +4,10 @@
 
 ## 01-fee.zip
 
-**Tiêu đề**  
+**Tiêu đề**\
 Apply the 2.5% fee rate
 
-**Mô tả bounty**  
+**Mô tả bounty**\
 The calculator currently charges 2% per amount. Apply the 2.5% fee rate.
 
 | Ô | Nội dung |
@@ -26,10 +26,10 @@ Kỳ vọng **DONE**, một test case, evidence `2`. Phiên bản dùng AI thậ
 
 ## 02-quantity.zip
 
-**Tiêu đề**  
+**Tiêu đề**\
 Clamp cart quantity between 1 and 10
 
-**Mô tả bounty**  
+**Mô tả bounty**\
 The cart quantity helper currently allows quantities from 0 through 11. Clamp the quantity to the inclusive range of 1 through 10.
 
 | Ô | Nội dung |
@@ -49,10 +49,10 @@ Kỳ vọng **DONE** với hai test case, mỗi biên một case.
 
 ## 03-coupon.zip
 
-**Tiêu đề**  
+**Tiêu đề**\
 Normalize coupon codes to uppercase
 
-**Mô tả bounty**  
+**Mô tả bounty**\
 Coupon normalization trims surrounding whitespace but returns lowercase letters. Keep trimming whitespace and return uppercase letters.
 
 | Ô | Nội dung |
