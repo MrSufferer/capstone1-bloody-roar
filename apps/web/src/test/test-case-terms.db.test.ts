@@ -130,7 +130,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("save issue brief on PostgreSQL"
       const first = await prisma.issue.findUniqueOrThrow({ where: { id: issue.id } });
       const run = await prisma.testGenRun.create({ data: { issueId: issue.id, createdById: owner.id, status: "DONE", briefHash: first.briefHash!, sourceSha256: "hash" } });
       const base = { issueId: issue.id, description: "Criterion", given: "inputs", when: "fee is calculated", then: "it returns 2.5", isApproved: true };
-      const generated = await prisma.testCase.create({ data: { ...base, title: "Generated", source: "AI", generationRunId: run.id, testCode: "expect(fee(100)).toBe(2.5)", testFilePath: "__bloodyroar__/fee.test.ts", baseStatus: "FAILED", criterionRef: "EX-1" } });
+      const generated = await prisma.testCase.create({ data: { ...base, title: "Generated", source: "AI", generationRunId: run.id, testCode: "expect(fee(100)).toBe(2.5)", testFilePath: "__bloodyroar__/fee.test.ts", expectBaseFail: true, baseStatus: "failed", baseFailureKind: "ASSERTION", criterionRef: "EX-1" } });
       const manual = await prisma.testCase.create({ data: { ...base, title: "Manual", source: "MANUAL" } });
 
       expect((await save(brief("3"))).data?.saveIssueBrief).toMatchObject({ errors: [] });
@@ -138,6 +138,20 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("save issue brief on PostgreSQL"
       expect(await prisma.testCase.findUniqueOrThrow({ where: { id: generated.id } })).toMatchObject({ isApproved: false, baseStatus: null, criterionRef: null });
       expect(await prisma.testCase.findUniqueOrThrow({ where: { id: manual.id } })).toMatchObject({ isApproved: true });
       expect((await prisma.issue.findUniqueOrThrow({ where: { id: issue.id } })).termsVersion).toBe(first.termsVersion + 1);
+
+      const user = { user: owner, db: prisma };
+      const finishBaseCheck = async () => {
+        await prisma.testRun.updateMany({ where: { issueId: issue.id, status: "QUEUED" }, data: { status: "FAILED", finishedAt: new Date() } });
+        await prisma.testCase.update({ where: { id: generated.id }, data: { baseStatus: "failed", baseFailureKind: "ASSERTION" } });
+      };
+      expect((await execute('mutation($id: ID!) { rerunBaseCheck(issueId: $id) { id } }', user, { id: issue.id })).errors).toBeUndefined();
+      await finishBaseCheck();
+      expect((await execute(UPDATE, user, { input: { id: generated.id, isApproved: true } })).errors?.[0]?.extensions?.code).toBe("TEST_NOT_VERIFIED");
+      expect((await prisma.testCase.findUniqueOrThrow({ where: { id: generated.id } })).isApproved).toBe(false);
+
+      expect((await execute(UPDATE, user, { input: { id: generated.id, testCode: "expect(fee(100)).toBe(3)" } })).errors).toBeUndefined();
+      await finishBaseCheck();
+      expect((await execute(UPDATE, user, { input: { id: generated.id, isApproved: true } })).data?.updateTestCase).toMatchObject({ isApproved: true });
     } finally {
       await prisma.issue.deleteMany({ where: { id: issue.id } });
     }
