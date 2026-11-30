@@ -96,12 +96,12 @@ export function staticCheck(test: GeneratedTest, framework: TestgenFramework, fi
 }
 
 export function literalMatches(literal: string, briefValue: string): boolean {
-  const normalize = (value: string) => {
-    const trimmed = value.trim();
-    return stringLiteral.test(trimmed) ? trimmed.slice(1, -1).trim() : trimmed;
-  };
-  const a = normalize(literal), b = normalize(briefValue);
-  return numberLiteral.test(a) && numberLiteral.test(b) ? Number(a) === Number(b) : a === b;
+  const unquote = (value: string) => stringLiteral.test(value) ? value.slice(1, -1) : null;
+  const a = literal.trim(), b = briefValue.trim();
+  const quotedBrief = unquote(b);
+  if (quotedBrief !== null) return unquote(a) === quotedBrief;
+  const text = (unquote(a) ?? a).trim();
+  return numberLiteral.test(text) && numberLiteral.test(b) ? Number(text) === Number(b) : text === b;
 }
 
 export function instantiate(test: GeneratedTest, which: "obs" | "fin") {

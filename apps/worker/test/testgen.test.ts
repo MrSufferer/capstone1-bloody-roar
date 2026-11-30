@@ -37,6 +37,14 @@ test("checks test format, relative imports, deterministic APIs and literals", ()
   expect(literalMatches("2", "2.5")).toBe(false);
 });
 
+test("keeps the type and inner text of a string literal written in the brief", () => {
+  expect(literalMatches("2.5", '"2.5"')).toBe(false);
+  expect(literalMatches("'2.5'", '"2.5"')).toBe(true);
+  expect(literalMatches('" a "', '"a"')).toBe(false);
+  expect(literalMatches('"a"', '" a "')).toBe(false);
+  expect(literalMatches("abc", '"abc"')).toBe(false);
+});
+
 test("instantiates separate files and extracts real reporter values", () => {
   expect(instantiate(row, "obs")).toMatchObject({ id: "obs-EX-1", path: "__bloodyroar__/fee.obs.test.ts", code: expect.stringContaining("toEqual(2)") });
   expect(instantiate(row, "fin")).toMatchObject({ id: "fin-EX-1", path: "__bloodyroar__/fee.test.ts", code: expect.stringContaining("toEqual(2.5)") });
