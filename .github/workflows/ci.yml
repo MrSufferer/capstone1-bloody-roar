@@ -184,9 +184,11 @@ jobs:
         run: |
           bun run --cwd apps/contracts node --port 8546 > hardhat-reorg.log 2>&1 &
           for i in $(seq 1 30); do
-            curl -sf -X POST -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' http://127.0.0.1:8546 && break
+            curl -sf -X POST -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' http://127.0.0.1:8546 | grep -q '"result":"0x7a69"' && exit 0
             sleep 2
           done
+          cat hardhat-reorg.log
+          exit 1
       - name: Worker database tests
         env:
           RPC_URL: http://127.0.0.1:8546
