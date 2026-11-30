@@ -2231,3 +2231,15 @@ select.inp {
 .hb-li-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hb-li-amt { color: var(--gold); }
 @media (max-width: 900px) { .hb-slide { grid-template-columns: minmax(0, 1fr); grid-template-rows: 360px 280px; height: 680px; } .hb-main, .hb-side { grid-column: auto; } .hb-title { font-size: 22px; } }
+
+@media (max-width: 1023px) {
+  .top .topnav { display: none; }
+}
+
+@media (max-width: 767px) {
+  .top .search { display: none; }
+}
+
+@media (max-width: 639px) {
+  .top .tb-r > .btn { display: none; }
+}

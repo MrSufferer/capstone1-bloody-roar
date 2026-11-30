@@ -35,7 +35,9 @@ export function PublicProfileView({ userId }: { userId: string }) {
           <div className="min-w-0 flex-1">
             <h1 className="text-xl font-bold flex items-center gap-2">
               {u.name || `${u.walletAddress.slice(0, 6)}…${u.walletAddress.slice(-4)}`}
-              {u.isGithubVerified && <BadgeCheck className="w-5 h-5 text-[var(--brand)]" aria-label="GitHub verified" />}
+              {u.isGithubVerified && (u.githubUsername
+                ? <a href={`https://github.com/${encodeURIComponent(u.githubUsername)}`} target="_blank" rel="noopener noreferrer" aria-label={`GitHub verified: @${u.githubUsername}`}><BadgeCheck className="w-5 h-5 text-[var(--brand)]" aria-hidden /></a>
+                : <BadgeCheck className="w-5 h-5 text-[var(--brand)]" aria-label="GitHub verified" />)}
             </h1>
             <p className="text-sm text-[var(--ink-3)] flex flex-wrap items-center gap-x-3 gap-y-1 mt-1">
               <span className="badge b-info">{u.role === "CLIENT" ? "Client" : u.role === "ADMIN" ? "Admin" : "Developer"}</span>

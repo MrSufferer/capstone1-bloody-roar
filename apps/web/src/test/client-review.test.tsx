@@ -47,18 +47,20 @@ beforeEach(() => {
       noExecutableTests: false, bountyAmount: { formatted: "100", raw: "100000000", decimals: 6 },
       clientId: "client", developerId: "developer", client: person("client"), developer: person("developer"),
       token: { symbol: "USDC", name: "USD Coin" }, requiredSkills: [], createdAt: "2026-11-17T00:00:00Z", viewCount: 0,
-      attachments: [], viewerCapabilities: { canRelease: true },
-      escrow: { availableActions: [{ action: "releaseFunds", reasonDisabled: null }] },
+      attachments: [], viewerCapabilities: { canRelease: true, canDispute: true },
+      escrow: { availableActions: [{ action: "releaseFunds", reasonDisabled: null }, { action: "raiseDispute", reasonDisabled: null }] },
       viewerSubmissions: submissions,
     } };
     if (query.includes("mutation PrepareRelease")) { if (releaseError) throw releaseError; return { prepareReleaseFunds: prepared }; }
+    if (query.includes("createEvidenceManifest")) return { createEvidenceManifest: { id: "evidence" } };
+    if (query.includes("prepareRaiseDispute")) return { prepareRaiseDispute: { ...prepared, method: "raiseDispute" } };
     if (query.includes("TaskSubmissions")) return { submissions };
     if (query.includes("MyTransactions")) return { myTransactions: [{ id: "release", method: "releaseFunds", status: "SUBMITTED", txHash: "0xr", failureReason: null }] };
     if (query.includes("UnreadMessages")) return { unreadMessageCount: 0 };
     return {};
   });
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); });
 
 async function openDeliveries() {
   await act(async () => { render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><IssueDetailView issueId="issue" /></QueryClientProvider>); });
@@ -151,6 +153,23 @@ describe("client review of deliveries (US-38)", () => {
     if (confirm) fireEvent.click(confirm);
     expect(confirm === null || (confirm as HTMLButtonElement).disabled).toBe(true);
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("warns that a dispute freezes the escrow", async () => {
+    await openDeliveries();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Raise dispute" })); });
+    fireEvent.change(screen.getByPlaceholderText(/What was agreed/), { target: { value: "The delivery does not meet the agreed scope." } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Confirm dispute" })); });
+    const dialog = screen.getByRole("dialog", { name: "Freeze escrow and raise dispute" });
+    expect(within(dialog).getByText(/freezes the escrow/i)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Confirm dispute" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Freeze and raise dispute" })); });
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it("says that requested changes stay off-chain", async () => {

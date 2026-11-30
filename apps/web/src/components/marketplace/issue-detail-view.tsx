@@ -110,6 +110,9 @@ const recordView = (id: string) =>
 
 type PreparedStep = { intentId: string; method: string; contractAddress: string; data: string; value: string; expiresAt?: string };
 
+const DETAIL_TABS = ["overview", "delivery", "chat", "escrow"] as const;
+type DetailTab = (typeof DETAIL_TABS)[number];
+
 type ReservationRow = { id: string; status: string; chainId: number; contractAddress: string; tokenAddress: string; escrowKey: string; termsHash: string; amountRaw: string; deliveryDeadline: string; clientWallet: string; developerWallet: string };
 
 type ViewerCapabilities = { canApply?: boolean; canSelect: boolean; canFund: boolean; canSubmit: boolean; canRelease: boolean; canRequestChanges: boolean; canDispute: boolean; canProposeSettlement: boolean; canRevokeSettlement: boolean; canAcceptSettlement: boolean; canSubmitEvidence: boolean; canChallengeRuling: boolean; canFinalizeRuling: boolean; canFinalizeArbiterTimeoutSplit: boolean; canClaimMissedDeliveryRefund: boolean; canClaimReviewTimeout: boolean; similarFixIssueId?: string | null; canDeclineReuseOffer?: boolean; reuseOfferUntil?: string | null };
@@ -164,6 +167,7 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
   const [draftSaves, setDraftSaves] = useState(0);
   const [preparedSubmit, setPreparedSubmit] = useState<PreparedStep | null>(null);
   const [txIntents, setTxIntents] = useState<string[] | null>(null);
+  const [disputeConfirm, setDisputeConfirm] = useState(false);
   const [releaseTarget, setReleaseTarget] = useState<Submission | null>(null);
   const [seenLatestId, setSeenLatestId] = useState<string | null>(null);
   const [deliveryChanged, setDeliveryChanged] = useState(false);
@@ -172,7 +176,17 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
   const [pullRequestUrl, setPullRequestUrl] = useState("");
   const [commitSha, setCommitSha] = useState("");
   const [reviewNotes, setReviewNotes] = useState("");
-  const [activeTab, setActiveTab] = useState<"overview" | "delivery" | "chat" | "escrow">("overview");
+  const [activeTab, setActiveTab] = useState<DetailTab>("overview");
+  useEffect(() => {
+    const saved = new URLSearchParams(window.location.search).get("tab");
+    setActiveTab(DETAIL_TABS.find((tab) => tab === saved) ?? "overview");
+  }, [issueId]);
+  const selectTab = (tab: DetailTab) => {
+    setActiveTab(tab);
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", tab);
+    window.history.replaceState(window.history.state, "", url);
+  };
   const [isLoading, setIsLoading] = useState(true);
   const [actionsUnavailable, setActionsUnavailable] = useState(false);
   const [isWorking, setIsWorking] = useState(false);
@@ -286,7 +300,7 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
     const refreshed = await graphqlRequest<SubmissionResponse>(SUBMISSIONS_QUERY, { issueId });
     setSubmissions(refreshed.submissions);
   }, [issueId]);
-  useEffect(() => { setSeenLatestId(null); setDeliveryChanged(false); setReleaseTarget(null); }, [issueId]);
+  useEffect(() => { setSeenLatestId(null); setDeliveryChanged(false); setReleaseTarget(null); setDisputeConfirm(false); }, [issueId]);
   const latestDelivery = submissions[0];
   useEffect(() => { if (latestDelivery) setSeenLatestId((seen) => seen ?? latestDelivery.id); }, [latestDelivery]);
 
@@ -362,6 +376,8 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
   };
   const cancelRelease = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (releaseTarget) cancelRelease.current?.focus(); }, [releaseTarget]);
+  const cancelDispute = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (disputeConfirm) cancelDispute.current?.focus(); }, [disputeConfirm]);
   const onTxSettled = useCallback((settled: "CONFIRMED" | "FAILED") => {
     stopChain(); void load();
     if (settled === "CONFIRMED") setTxIntents(null);
@@ -621,8 +637,8 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
     finally { setIsWorking(false); }
   };
 
-  const raiseDispute = async (event: React.FormEvent) => {
-    event.preventDefault(); setIsWorking(true); setError(null); setNotice(null);
+  const raiseDispute = async () => {
+    setDisputeConfirm(false); setIsWorking(true); setError(null); setNotice(null);
     try {
       const evidence = await graphqlRequest<{ createEvidenceManifest: { id: string } }>(CREATE_EVIDENCE, { issue: issueId, statement: disputeReason.trim(), files: evidenceFiles });
       const prepared = await graphqlRequest<{ prepareRaiseDispute: PreparedStep }>(PREPARE_RAISE_DISPUTE, { issue: issueId, manifest: evidence.createEvidenceManifest.id });
@@ -723,7 +739,7 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
               role="tab"
               aria-selected={activeTab === "overview"}
               className={activeTab === "overview" ? "on" : ""}
-              onClick={() => setActiveTab("overview")}
+              onClick={() => selectTab("overview")}
             >
               Overview &amp; Scope
             </button>
@@ -732,7 +748,7 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
               role="tab"
               aria-selected={activeTab === "delivery"}
               className={activeTab === "delivery" ? "on" : ""}
-              onClick={() => setActiveTab("delivery")}
+              onClick={() => selectTab("delivery")}
             >
               Delivery &amp; Submissions {submissions.length > 0 && <span className="mono">({submissions.length})</span>}
             </button>
@@ -742,7 +758,7 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
                 role="tab"
                 aria-selected={activeTab === "chat"}
                 className={activeTab === "chat" ? "on" : ""}
-                onClick={() => setActiveTab("chat")}
+                onClick={() => selectTab("chat")}
               >
                 Bounty Chat
                 {chatUnread > 0 && (
@@ -755,7 +771,7 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
               role="tab"
               aria-selected={activeTab === "escrow"}
               className={activeTab === "escrow" ? "on" : ""}
-              onClick={() => setActiveTab("escrow")}
+              onClick={() => selectTab("escrow")}
             >
               Escrow terms
             </button>
@@ -1490,8 +1506,32 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
                     </button>
                   )}
 
+                  {disputeConfirm && (
+                    <div
+                      role="presentation"
+                      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60"
+                      onClick={(e) => { if (e.target === e.currentTarget) setDisputeConfirm(false); }}
+                      onKeyDown={(e) => { if (e.key === "Escape") setDisputeConfirm(false); }}
+                    >
+                      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="dispute-t">
+                        <div className="mh">
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <h2 id="dispute-t" style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>Freeze escrow and raise dispute</h2>
+                            <p style={{ fontSize: 12, color: "var(--ink-3)", margin: "2px 0 0" }}>Raising a dispute freezes the escrow. No one can release or claim these funds until it is resolved.</p>
+                          </div>
+                        </div>
+                        <div className="mb">
+                          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                            <button type="button" className="btn btn-o btn-sm" ref={cancelDispute} onClick={() => setDisputeConfirm(false)}>Cancel</button>
+                            <button type="button" className="btn btn-bad btn-sm" onClick={() => void raiseDispute()}>Freeze and raise dispute</button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {showDisputeForm && (
-                    <form onSubmit={raiseDispute} style={{ display: "flex", flexDirection: "column", gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
+                    <form onSubmit={(e) => { e.preventDefault(); setDisputeConfirm(true); }} style={{ display: "flex", flexDirection: "column", gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
                       <FormField label="Reason for dispute" hint="At least 20 characters. An arbiter will read this." required>
                         <textarea
                           className="inp"

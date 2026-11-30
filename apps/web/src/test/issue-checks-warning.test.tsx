@@ -49,7 +49,7 @@ beforeEach(() => {
     throw new Error(`Unexpected query: ${query}`);
   });
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); });
 
 describe("automated checks warning on the issue page", () => {
   it.each(["client", "developer"])("shows the warning and explanation for the %s across tabs", async (viewer) => {

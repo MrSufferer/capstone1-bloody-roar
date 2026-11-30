@@ -38,6 +38,9 @@ export function ConnectModal({ isOpen, onClose }: ConnectModalProps) {
 
   const { status, error, loginWithSignature, clearError, setStatus } = useAuthStore();
 
+  const isProcessing =
+    status === "connecting" || status === "signing" || status === "requesting_nonce" || status === "verifying" || status === "authenticated";
+
   useEffect(() => {
     if (!isOpen || activeTab !== "social" || googleWallet || error) return;
     let active = true;
@@ -48,6 +51,15 @@ export function ConnectModal({ isOpen, onClose }: ConnectModalProps) {
     });
     return () => { active = false; };
   }, [activeTab, error, googleWallet, isOpen, setStatus]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !isProcessing) onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, isProcessing, onClose]);
 
   if (!isOpen) return null;
 
@@ -114,8 +126,6 @@ export function ConnectModal({ isOpen, onClose }: ConnectModalProps) {
     setStatus("idle");
   };
 
-  const isProcessing =
-    status === "connecting" || status === "signing" || status === "requesting_nonce" || status === "verifying" || status === "authenticated";
   const isGoogleSignIn = isProcessing && activeTab === "social";
   const isGoogleConfigured = googleWallet?.isInAppConfigured();
 
@@ -128,9 +138,6 @@ export function ConnectModal({ isOpen, onClose }: ConnectModalProps) {
       data-testid="connect-modal-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget && !isProcessing) onClose();
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && !isProcessing) onClose();
       }}
     >
       <div

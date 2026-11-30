@@ -2,7 +2,7 @@ export type UploadPurpose = "ISSUE_IMAGE" | "DELIVERY" | "EVIDENCE" | "AVATAR" |
 
 // Two-step upload: announce the file, send the bytes to the returned target, then confirm. Throws the server's message.
 export async function uploadFile(file: File, purpose: UploadPurpose, issueId?: string, conversationId?: string): Promise<{ attachmentId: string; sha256: string; fileUrl: string }> {
-  const fileType = file.type || (/\.(patch|diff)$/i.test(file.name) ? "text/x-diff" : /\.zip$/i.test(file.name) ? "application/zip" : "application/octet-stream");
+  const fileType = /\.(patch|diff)$/i.test(file.name) ? "text/x-diff" : /\.zip$/i.test(file.name) ? "application/zip" : file.type || "application/octet-stream";
   const start = await fetch("/api/uploads", {
     method: "POST",
     credentials: "same-origin",

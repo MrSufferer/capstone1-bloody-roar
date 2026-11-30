@@ -37,7 +37,7 @@ export function MobileNav() {
         <Button
           variant="ghost"
           size="icon"
-          className="md:hidden text-[hsl(var(--foreground))]"
+          className="lg:hidden text-[hsl(var(--foreground))]"
           aria-label="Open Navigation Menu"
         >
           <Menu className="h-5 w-5" />

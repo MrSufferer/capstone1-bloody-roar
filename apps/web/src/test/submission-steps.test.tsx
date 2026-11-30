@@ -134,4 +134,11 @@ describe("developer submission steps (US-39)", () => {
     await act(async () => { fireEvent.click(within(form).getByRole("button", { name: "Submit for review" })); });
     expect(await screen.findByText("Failed")).toBeInTheDocument();
   });
+
+  it("restores the selected tab after a reload", async () => {
+    await openDelivery();
+    cleanup();
+    await act(async () => { render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><IssueDetailView issueId="issue" /></QueryClientProvider>); });
+    expect(await screen.findByRole("tab", { name: /delivery/i })).toHaveAttribute("aria-selected", "true");
+  });
 });
