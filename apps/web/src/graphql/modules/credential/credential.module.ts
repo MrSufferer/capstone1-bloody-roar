@@ -1,7 +1,7 @@
 import { CredentialKind, CredentialStatus, Prisma, type Credential } from "@bloody-roar/database";
 import { z } from "zod";
 import { builder } from "../../builder";
-import { requireAdmin, requireAuth, type GraphQLContext } from "../../context";
+import { requireAuth, type GraphQLContext } from "../../context";
 import { gqlError, parseOrThrow } from "../../errors";
 
 const Kind = builder.enumType(CredentialKind, { name: "CredentialKind" });
@@ -15,7 +15,6 @@ const inputSchema = z.object({
 export const CredentialRef = builder.objectRef<Credential>("Credential").implement({
   fields: (t) => ({
     id: t.exposeID("id"),
-    developerId: t.id({ nullable: true, resolve: (credential, _args, ctx) => ctx.user?.role === "ADMIN" ? credential.developerId : null }),
     kind: t.field({ type: Kind, resolve: (credential) => credential.kind }),
     status: t.field({ type: Status, resolve: (credential) => credential.status }),
     title: t.exposeString("title"),
@@ -137,38 +136,3 @@ builder.mutationFields((t) => {
     }),
   };
 });
-
-builder.queryField("adminCredentials", (t) => t.field({
-  type: [CredentialRef],
-  args: {
-    status: t.arg({ type: Status, defaultValue: "SELF_REPORTED" }),
-    after: t.arg.id(),
-  },
-  resolve: (_root, args, ctx) => {
-    requireAdmin(ctx);
-    return ctx.db.credential.findMany({
-      where: { status: args.status ?? "SELF_REPORTED" },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      ...(args.after ? { cursor: { id: String(args.after) }, skip: 1 } : {}),
-      take: 25,
-    });
-  },
-}));
-
-builder.mutationField("reviewCredential", (t) => t.field({
-  type: CredentialRef,
-  args: {
-    id: t.arg.id({ required: true }),
-    decision: t.arg({ type: Status, required: true }),
-  },
-  resolve: async (_root, { id, decision }, ctx) => {
-    const admin = requireAdmin(ctx);
-    if (decision === "SELF_REPORTED") throw gqlError("Choose a review decision", "BAD_USER_INPUT");
-    const { count } = await ctx.db.credential.updateMany({
-      where: { id: String(id), status: decision === "REVOKED" ? "VERIFIED" : "SELF_REPORTED", developerId: { not: admin.id } },
-      data: { status: decision, reviewedById: admin.id, reviewedAt: new Date() },
-    });
-    if (!count) throw gqlError("Credential is no longer available for this decision", "CONFLICT");
-    return ctx.db.credential.findUniqueOrThrow({ where: { id: String(id) } });
-  },
-}));
