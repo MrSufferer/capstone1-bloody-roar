@@ -57,6 +57,13 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("chat SYSTEM message guards", ()
     await expect(Promise.resolve(prisma.message.create({ data: { conversationId, issueId: issue.id, senderId: client.id, content: "duplicate", type: "SYSTEM", clientMessageId: key } }))).rejects.toMatchObject({ code: "P2002" });
   });
 
+  it("lets two senders reuse a clientMessageId for ordinary messages", async () => {
+    const data = { conversationId, issueId: issue.id, type: "TEXT" as const, content: "hello", clientMessageId: "shared-client-id" };
+    await prisma.message.create({ data: { ...data, senderId: client.id } });
+    await prisma.message.create({ data: { ...data, senderId: developer.id } });
+    expect(await prisma.message.count({ where: { conversationId, clientMessageId: "shared-client-id" } })).toBe(2);
+  });
+
   it("posts only one SYSTEM message when two escrow events race", async () => {
     const key = "race:funds:sys";
     const results = await Promise.allSettled([0, 1].map(() => prisma.$transaction((tx) => postSystemMessage(tx, issue, client.id, "Funds released", key))));

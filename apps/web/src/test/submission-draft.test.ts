@@ -132,7 +132,7 @@ describe("requestChanges", () => {
       notification: { createMany: vi.fn(async (_args: { data: Array<Record<string, unknown>> }) => ({ count: 1 })), findUniqueOrThrow: vi.fn(async () => ({ id: "notification" })) },
       conversation: { findFirst: async () => ({ id: "conversation" }), update: async () => ({}) },
       conversationParticipant: { deleteMany: async () => ({ count: 0 }), upsert: async () => ({}) },
-      message: { createMany: vi.fn(async (_args: { data: Record<string, unknown> }) => ({ count: 1 })), findUniqueOrThrow: vi.fn(async () => ({ id: "message", type: "SYSTEM", content: "Changes requested", createdAt: new Date(), attachments: [], sender: { id: client.id, name: null, avatar: null } })) } };
+      message: { createMany: vi.fn(async (_args: { data: Record<string, unknown> }) => ({ count: 1 })), findFirstOrThrow: vi.fn(async () => ({ id: "message", type: "SYSTEM", content: "Changes requested", createdAt: new Date(), attachments: [], sender: { id: client.id, name: null, avatar: null } })) } };
     const emit = vi.fn();
     (global as Record<string, unknown>).__socketIO = { to: () => ({ emit }) };
     return { submission, chain, tx, emit, $transaction: vi.fn(async (fn: (value: typeof tx) => unknown) => fn(tx)) };

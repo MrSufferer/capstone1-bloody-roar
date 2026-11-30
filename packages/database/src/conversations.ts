@@ -16,7 +16,7 @@ export async function postSystemMessage(tx: Prisma.TransactionClient, issue: { i
   const conversation = await ensureWorkConversation(tx, issue);
   const inserted = await tx.message.createMany({ data: { conversationId: conversation.id, issueId: issue.id, senderId, content, type: "SYSTEM", clientMessageId }, skipDuplicates: true });
   if (!inserted.count) return null;
-  const message = await tx.message.findUniqueOrThrow({ where: { conversationId_clientMessageId: { conversationId: conversation.id, clientMessageId } },
+  const message = await tx.message.findFirstOrThrow({ where: { conversationId: conversation.id, type: "SYSTEM", clientMessageId },
     include: { attachments: true, sender: { select: { id: true, name: true, avatar: true } } } });
   await tx.conversation.update({ where: { id: conversation.id }, data: { lastMessageAt: message.createdAt } });
   return message;
