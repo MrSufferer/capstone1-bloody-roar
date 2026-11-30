@@ -141,6 +141,18 @@ describe("client review of deliveries (US-38)", () => {
     expect(releaseButton()).toBeDisabled();
   });
 
+  it("locks an open release dialog when a new version arrives", async () => {
+    await openDeliveries();
+    await act(async () => { fireEvent.click(releaseButton()); });
+    submissions = [delivery("new", hashNew), delivery("seen", hashSeen, "SUPERSEDED"), delivery("old", hashOld, "SUPERSEDED")];
+    await act(async () => { socketHandlers.get("escrow:invalidate")?.(); });
+    await screen.findByText("The developer submitted a new version. Review it before releasing.");
+    const confirm = screen.queryByRole("button", { name: "Confirm release" });
+    if (confirm) fireEvent.click(confirm);
+    expect(confirm === null || (confirm as HTMLButtonElement).disabled).toBe(true);
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("says that requested changes stay off-chain", async () => {
     await openDeliveries();
     expect(screen.getByText("Change requests are saved on Bloody-Roar only. Nothing is sent on-chain.")).toBeInTheDocument();

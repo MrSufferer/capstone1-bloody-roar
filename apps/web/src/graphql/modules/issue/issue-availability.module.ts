@@ -97,7 +97,7 @@ builder.prismaObjectFields(IssueRef, (t) => ({
   latestSubmission: t.field({ type: SubmissionRef, nullable: true, resolve: (issue, _args, ctx) => {
     const user = ctx.user;
     if (!user || (user.role !== "ADMIN" && user.id !== issue.clientId && user.id !== issue.developerId)) return null;
-    return ctx.db.submission.findFirst({ where: { issueId: issue.id, status: { in: user.id === issue.developerId ? ["DRAFT", "PENDING_CHAIN", "SUBMITTED", "SUPERSEDED"] : ["SUBMITTED", "SUPERSEDED"] } }, orderBy: [{ submittedAt: "desc" }, { id: "desc" }], include: SUBMISSION_INCLUDE });
+    return ctx.db.submission.findFirst({ where: { issueId: issue.id, ...(user.id === issue.developerId ? { status: { in: ["DRAFT", "PENDING_CHAIN", "SUBMITTED", "SUPERSEDED"] } } : { OR: [{ status: "SUBMITTED" }, { status: "SUPERSEDED", onChainEventId: { not: null } }] }) }, orderBy: [{ submittedAt: "desc" }, { id: "desc" }], include: SUBMISSION_INCLUDE });
   } }),
   viewerCapabilities: t.field({ type: CapabilityRef, resolve: async (issue, _args, ctx) => {
     const user = ctx.user, now = new Date();

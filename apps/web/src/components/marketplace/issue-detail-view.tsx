@@ -1224,9 +1224,10 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
                             <dt>Platform fee ({feePercent})</dt><dd className="mono" data-testid="release-fee">{platformFee} {issue.token.symbol}</dd>
                             <dt>Paid from your escrow</dt><dd className="mono" data-testid="release-total">{clientTotal} {issue.token.symbol}</dd>
                           </dl>
+                          {newVersion && <p className="banner bn-warn" style={{ margin: 0 }}>A newer version was submitted. Cancel and review it first.</p>}
                           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
                             <button type="button" className="btn btn-o btn-sm" ref={cancelRelease} onClick={() => setReleaseTarget(null)}>Cancel</button>
-                            <button type="button" className="btn btn-ok btn-sm" onClick={confirmRelease}>Confirm release</button>
+                            <button type="button" className="btn btn-ok btn-sm" disabled={newVersion} onClick={confirmRelease}>Confirm release</button>
                           </div>
                         </div>
                       </div>
