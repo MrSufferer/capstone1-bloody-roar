@@ -458,7 +458,8 @@ builder.mutationField("updateTestCase", (t) =>
           const kind = !codeChanged && testCase.expectBaseFail ? testCase.baseFailureKind : null;
           throw gqlError(kind ? `This test must fail on the base source because of an assertion, not because of ${kind}. Fix the test and re-run the base check.` : "Verify this test on the base source before approving it", "TEST_NOT_VERIFIED");
         }
-        if (input.isApproved && testCase.generationRunId && !("testCode" in input)) {
+        const rewritten = input.testCode !== undefined && input.testCode !== testCase.testCode;
+        if (input.isApproved && testCase.generationRunId && !rewritten) {
           const [run, issue] = await Promise.all([
             tx.testGenRun.findUnique({ where: { id: testCase.generationRunId }, select: { briefHash: true } }),
             tx.issue.findUniqueOrThrow({ where: { id: initial.issueId }, select: { briefHash: true } }),
@@ -471,7 +472,7 @@ builder.mutationField("updateTestCase", (t) =>
         })) throw gqlError("An approved test already uses this file path", "TEST_PATH_IN_USE");
         const approved = input.isApproved ?? (editsCriteria ? false : testCase.isApproved);
         const termsChanged = approved !== testCase.isApproved || (testCase.isApproved && editsCriteria);
-        const updated = await tx.testCase.update({ where: { id: testCase.id }, data: { ...changes, isApproved: approved, ...(editsCriteria ? { validation: Prisma.DbNull, criterionRef: null } : {}), ...(codeChanged ? { baseStatus: null, baseFailureKind: null } : {}), ...("testCode" in input ? { generationRunId: null } : {}) } as Prisma.TestCaseUpdateInput });
+        const updated = await tx.testCase.update({ where: { id: testCase.id }, data: { ...changes, isApproved: approved, ...(editsCriteria ? { validation: Prisma.DbNull, criterionRef: null } : {}), ...(codeChanged ? { baseStatus: null, baseFailureKind: null } : {}), ...(rewritten ? { generationRunId: null } : {}) } as Prisma.TestCaseUpdateInput });
         if (termsChanged) await tx.issue.update({ where: { id: initial.issueId }, data: { termsVersion: { increment: 1 } } });
         if (codeChanged && updated.testCode) await queueBaseCheck(tx, initial.issueId);
         return updated;

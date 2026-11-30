@@ -149,6 +149,10 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("save issue brief on PostgreSQL"
       expect((await execute(UPDATE, user, { input: { id: generated.id, isApproved: true } })).errors?.[0]?.extensions?.code).toBe("TEST_NOT_VERIFIED");
       expect((await prisma.testCase.findUniqueOrThrow({ where: { id: generated.id } })).isApproved).toBe(false);
 
+      expect((await execute(UPDATE, user, { input: { id: generated.id, testCode: generated.testCode, testFilePath: "__bloodyroar__/renamed.test.ts", expectBaseFail: true } })).errors).toBeUndefined();
+      await finishBaseCheck();
+      expect((await execute(UPDATE, user, { input: { id: generated.id, isApproved: true } })).errors?.[0]?.extensions?.code).toBe("TEST_NOT_VERIFIED");
+
       expect((await execute(UPDATE, user, { input: { id: generated.id, testCode: "expect(fee(100)).toBe(3)" } })).errors).toBeUndefined();
       await finishBaseCheck();
       expect((await execute(UPDATE, user, { input: { id: generated.id, isApproved: true } })).data?.updateTestCase).toMatchObject({ isApproved: true });
