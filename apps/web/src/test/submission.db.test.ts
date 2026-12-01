@@ -55,6 +55,12 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("Submission on the test database
     expect(computeDeliveryHash(original.manifest as DeliveryManifest)).toBe(initial.deliveryHash);
     const denied = await execute(`query($id: String!) { submissions(issueId: $id) { id } }`, { user: outsider, db: prisma }, { id: issueId });
     expect(denied.errors?.[0]?.extensions?.code).toBe("FORBIDDEN");
+    const beforeChain = await execute(`query($id: String!) { submissions(issueId: $id) { id } }`, { user: client, db: prisma }, { id: issueId });
+    expect(beforeChain.errors).toBeUndefined();
+    expect(beforeChain.data?.submissions).toEqual([]);
+    const latest = await execute(`query($id: ID!) { issue(id: $id) { latestSubmission { id } } }`, { user: client, db: prisma }, { id: issueId });
+    expect(latest.errors).toBeUndefined();
+    expect(latest.data?.issue).toEqual({ latestSubmission: null });
     await prisma.submission.update({ where: { id: initial.id }, data: { status: "SUBMITTED" } });
     const list = `query($id: String!) { submissions(issueId: $id) { status } }`;
     for (const [user, expected] of [[client, ["SUBMITTED"]], [developer, ["DRAFT", "SUBMITTED"]], [{ ...outsider, role: "ADMIN" }, ["DRAFT", "SUBMITTED"]]] as const) {

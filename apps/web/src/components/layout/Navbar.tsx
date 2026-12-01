@@ -47,7 +47,7 @@ export function Navbar() {
           </Link>
 
           {/* Claude Design Top Nav Links */}
-          <nav className="topnav !hidden md:!flex items-center" aria-label="Main navigation">
+          <nav className="topnav !hidden lg:!flex items-center" aria-label="Main navigation">
             <Link
               href="/marketplace"
               className={isMarketplace ? "on" : ""}

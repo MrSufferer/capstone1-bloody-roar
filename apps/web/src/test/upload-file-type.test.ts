@@ -22,9 +22,11 @@ describe("uploadFile content type", () => {
     ["source.zip", "application/octet-stream", "application/zip"],
     ["source.zip", "application/x-zip-compressed", "application/zip"],
     ["note.txt", "text/plain", "text/plain"],
+    ["photo.png", "image/png", "image/png"],
   ])("sends %s reported as %j as %s", async (name, type, expected) => {
     const announced = stubFetch();
     await uploadFile(new File(["x"], name, { type }), "DELIVERY", "issue1");
     expect(announced[0]?.fileType).toBe(expected);
+    expect(vi.mocked(fetch).mock.calls[1]?.[1]?.headers).toEqual({ "content-type": expected });
   });
 });

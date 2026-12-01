@@ -86,7 +86,7 @@ const PREPARE_DEPOSIT = `mutation PrepareDeposit($id: ID!) { prepareEscrowDeposi
 const CANCEL_RESERVATION = `mutation CancelReservation($id: ID!) { cancelReservation(reservationId: $id) { id status } }`;
 const RECORD_TX = `mutation RecordTx($id: ID!, $hash: String!) { recordTransactionSubmitted(intentId: $id, txHash: $hash) { id } }`;
 const CREATE_DRAFT = `mutation CreateDraft($issue: ID!, $submission: ID, $description: String!, $pullRequestUrl: String, $commitSha: String, $files: [ID!]) { createSubmissionDraft(issueId: $issue, submissionId: $submission, description: $description, pullRequestUrl: $pullRequestUrl, commitSha: $commitSha, attachmentIds: $files) { id } }`;
-const PREPARE_SUBMIT = `mutation PrepareSubmit($id: ID!) { prepareSubmitWork(submissionId: $id) { intentId method contractAddress data value } }`;
+const PREPARE_SUBMIT = `mutation PrepareSubmit($id: ID!) { prepareSubmitWork(submissionId: $id) { intentId method contractAddress data value expiresAt } }`;
 const PREPARE_RELEASE = `mutation PrepareRelease($id: ID!, $deliveryHash: String!) { prepareReleaseFunds(issueId: $id, deliveryHash: $deliveryHash) { intentId method contractAddress data value } }`;
 const REQUEST_CHANGES = `mutation RequestChanges($id: ID!, $notes: String!) { requestChanges(submissionId: $id, notes: $notes) { changesRequested } }`;
 const CREATE_EVIDENCE = `mutation CreateEvidence($issue: ID!, $statement: String!, $files: [ID!]) { createEvidenceManifest(issueId: $issue, statement: $statement, attachmentIds: $files) { id } }`;
@@ -110,7 +110,10 @@ const SUBMISSIONS_QUERY = `query TaskSubmissions($issueId: String!) { submission
 const recordView = (id: string) =>
   graphqlRequest("mutation RecordIssueView($id: ID!) { recordIssueView(issueId: $id) }", { id }).catch(() => undefined);
 
-type PreparedStep = { intentId: string; method: string; contractAddress: string; data: string; value: string };
+type PreparedStep = { intentId: string; method: string; contractAddress: string; data: string; value: string; expiresAt?: string };
+
+const DETAIL_TABS = ["overview", "delivery", "chat", "escrow"] as const;
+type DetailTab = (typeof DETAIL_TABS)[number];
 
 type ReservationRow = { id: string; status: string; chainId: number; contractAddress: string; tokenAddress: string; escrowKey: string; termsHash: string; amountRaw: string; deliveryDeadline: string; clientWallet: string; developerWallet: string };
 
@@ -166,6 +169,7 @@ export function IssueDetailView({ issueId, discussion }: { issueId: string; disc
   const [draftSaves, setDraftSaves] = useState(0);
   const [preparedSubmit, setPreparedSubmit] = useState<PreparedStep | null>(null);
   const [txIntents, setTxIntents] = useState<string[] | null>(null);
+  const [disputeConfirm, setDisputeConfirm] = useState(false);
   const [releaseTarget, setReleaseTarget] = useState<Submission | null>(null);
   const [seenLatestId, setSeenLatestId] = useState<string | null>(null);
   const [deliveryChanged, setDeliveryChanged] = useState(false);
@@ -174,7 +178,11 @@ export function IssueDetailView({ issueId, discussion }: { issueId: string; disc
   const [pullRequestUrl, setPullRequestUrl] = useState("");
   const [commitSha, setCommitSha] = useState("");
   const [reviewNotes, setReviewNotes] = useState("");
-  const [activeTab, setActiveTab] = useState<"overview" | "delivery" | "chat" | "escrow">("overview");
+  const [activeTab, setActiveTab] = useState<DetailTab>("overview");
+  useEffect(() => {
+    const saved = new URLSearchParams(window.location.search).get("tab");
+    setActiveTab(DETAIL_TABS.find((tab) => tab === saved) ?? "overview");
+  }, [issueId]);
   const [discussionFocus, setDiscussionFocus] = useState<{ commentId?: string; notificationIds?: string[] } | null>(null);
   const [discussionCount, setDiscussionCount] = useState<number>();
   const [showChecks, setShowChecks] = useState(false);
@@ -314,7 +322,7 @@ export function IssueDetailView({ issueId, discussion }: { issueId: string; disc
     const refreshed = await graphqlRequest<SubmissionResponse>(SUBMISSIONS_QUERY, { issueId });
     setSubmissions(refreshed.submissions);
   }, [issueId]);
-  useEffect(() => { setSeenLatestId(null); setDeliveryChanged(false); setReleaseTarget(null); }, [issueId]);
+  useEffect(() => { setSeenLatestId(null); setDeliveryChanged(false); setReleaseTarget(null); setDisputeConfirm(false); }, [issueId]);
   const latestDelivery = submissions[0];
   useEffect(() => { if (latestDelivery) setSeenLatestId((seen) => seen ?? latestDelivery.id); }, [latestDelivery]);
 
@@ -371,10 +379,11 @@ export function IssueDetailView({ issueId, discussion }: { issueId: string; disc
   }, [isEditing, activeTab]);
   const openTab = (tab: typeof activeTab) => {
     setActiveTab(tab);
-    if (tab !== "overview") {
-      setDiscussionFocus(null);
-      if (discussion) router.replace(`/issues/${issueId}`, { scroll: false });
-    }
+    if (tab !== "overview") setDiscussionFocus(null);
+    if (tab !== "overview" && discussion) return router.replace(`/issues/${issueId}?tab=${tab}`, { scroll: false });
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", tab);
+    window.history.replaceState(window.history.state, "", url);
   };
   // The server's availability entry for an action; absent means the action does not apply to this task right now.
   const actionOf = (name: string) => issue?.escrow?.availableActions?.find((item) => item.action === name) ?? null;
@@ -414,10 +423,14 @@ export function IssueDetailView({ issueId, discussion }: { issueId: string; disc
   };
   const sendTracked = async (steps: PreparedStep[]) => {
     setTxIntents(steps.map((step) => step.intentId));
-    await sendPreparedCalls(steps, recordTx, user!.walletAddress).catch((reason: unknown) => { setTxIntents(null); throw reason; });
+    let sent = false;
+    const record: typeof recordTx = async (intentId, txHash) => { await recordTx(intentId, txHash); sent = true; };
+    await sendPreparedCalls(steps, record, user!.walletAddress).catch((reason: unknown) => { if (!sent) setTxIntents(null); throw reason; });
   };
   const cancelRelease = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (releaseTarget) cancelRelease.current?.focus(); }, [releaseTarget]);
+  const cancelDispute = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (disputeConfirm) cancelDispute.current?.focus(); }, [disputeConfirm]);
   const onTxSettled = useCallback((settled: "CONFIRMED" | "FAILED") => {
     stopChain(); void load();
     if (settled === "CONFIRMED") setTxIntents(null);
@@ -465,7 +478,13 @@ export function IssueDetailView({ issueId, discussion }: { issueId: string; disc
   const submitDelivery = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!preparedSubmit) return;
-    setIsWorking(true); setError(null); setNotice(null);
+    setError(null); setNotice(null);
+    if (preparedSubmit.expiresAt && Date.parse(preparedSubmit.expiresAt) <= Date.now()) {
+      setPreparedSubmit(null);
+      setError("This submission expired before you signed it. Prepare it again.");
+      return;
+    }
+    setIsWorking(true);
     try {
       await sendTracked([preparedSubmit]);
       setPreparedSubmit(null);
@@ -474,7 +493,7 @@ export function IssueDetailView({ issueId, discussion }: { issueId: string; disc
       setSubmissions(refreshed.submissions);
       setNotice("Work submitted on-chain. The client can review it now.");
       awaitChain();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not submit work."); }
+    } catch (reason) { setPreparedSubmit(null); setError(reason instanceof Error ? reason.message : "Could not submit work."); }
     finally { setIsWorking(false); }
   };
 
@@ -589,7 +608,7 @@ export function IssueDetailView({ issueId, discussion }: { issueId: string; disc
   const startEditing = () => {
     if (!issue) return;
     if (bountyMenu.current) bountyMenu.current.open = false;
-    setActiveTab("overview");
+    openTab("overview");
     setEditTitle(issue.title);
     setEditDescription(issue.description);
     setEditCategory(issue.category);
@@ -673,8 +692,8 @@ export function IssueDetailView({ issueId, discussion }: { issueId: string; disc
     finally { setIsWorking(false); }
   };
 
-  const raiseDispute = async (event: React.FormEvent) => {
-    event.preventDefault(); setIsWorking(true); setError(null); setNotice(null);
+  const raiseDispute = async () => {
+    setDisputeConfirm(false); setIsWorking(true); setError(null); setNotice(null);
     try {
       const evidence = await graphqlRequest<{ createEvidenceManifest: { id: string } }>(CREATE_EVIDENCE, { issue: issueId, statement: disputeReason.trim(), files: evidenceFiles });
       const prepared = await graphqlRequest<{ prepareRaiseDispute: PreparedStep }>(PREPARE_RAISE_DISPUTE, { issue: issueId, manifest: evidence.createEvidenceManifest.id });
@@ -765,7 +784,7 @@ export function IssueDetailView({ issueId, discussion }: { issueId: string; disc
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
               <button type="button" className="btn btn-o btn-sm" onClick={() => {
-                setActiveTab("overview");
+                openTab("overview");
                 setDiscussionFocus({ notificationIds: unreadDiscussionIds });
               }}>
                 <MessageSquare className="h-4 w-4" aria-hidden="true" />
@@ -781,7 +800,7 @@ export function IssueDetailView({ issueId, discussion }: { issueId: string; disc
                     <button type="button" disabled={isWorking} onClick={startEditing}>Edit bounty</button>
                     <button type="button" onClick={() => {
                       if (bountyMenu.current) bountyMenu.current.open = false;
-                      setActiveTab("overview");
+                      openTab("overview");
                       setShowChecks(true);
                       requestAnimationFrame(() => checksSection.current?.querySelector("summary")?.focus());
                     }}>Manage source &amp; checks</button>
@@ -1314,9 +1333,10 @@ export function IssueDetailView({ issueId, discussion }: { issueId: string; disc
                             <dt>Platform fee ({feePercent})</dt><dd className="mono" data-testid="release-fee">{platformFee} {issue.token.symbol}</dd>
                             <dt>Paid from your escrow</dt><dd className="mono" data-testid="release-total">{clientTotal} {issue.token.symbol}</dd>
                           </dl>
+                          {newVersion && <p className="banner bn-warn" style={{ margin: 0 }}>A newer version was submitted. Cancel and review it first.</p>}
                           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
                             <button type="button" className="btn btn-o btn-sm" ref={cancelRelease} onClick={() => setReleaseTarget(null)}>Cancel</button>
-                            <button type="button" className="btn btn-ok btn-sm" onClick={confirmRelease}>Confirm release</button>
+                            <button type="button" className="btn btn-ok btn-sm" disabled={newVersion} onClick={confirmRelease}>Confirm release</button>
                           </div>
                         </div>
                       </div>
@@ -1573,8 +1593,32 @@ export function IssueDetailView({ issueId, discussion }: { issueId: string; disc
                     </button>
                   )}
 
+                  {disputeConfirm && (
+                    <div
+                      role="presentation"
+                      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60"
+                      onClick={(e) => { if (e.target === e.currentTarget) setDisputeConfirm(false); }}
+                      onKeyDown={(e) => { if (e.key === "Escape") setDisputeConfirm(false); }}
+                    >
+                      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="dispute-t">
+                        <div className="mh">
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <h2 id="dispute-t" style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>Freeze escrow and raise dispute</h2>
+                            <p style={{ fontSize: 12, color: "var(--ink-3)", margin: "2px 0 0" }}>Raising a dispute freezes the escrow. No one can release or claim these funds until it is resolved.</p>
+                          </div>
+                        </div>
+                        <div className="mb">
+                          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                            <button type="button" className="btn btn-o btn-sm" ref={cancelDispute} onClick={() => setDisputeConfirm(false)}>Cancel</button>
+                            <button type="button" className="btn btn-bad btn-sm" onClick={() => void raiseDispute()}>Freeze and raise dispute</button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {showDisputeForm && (
-                    <form onSubmit={raiseDispute} style={{ display: "flex", flexDirection: "column", gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
+                    <form onSubmit={(e) => { e.preventDefault(); setDisputeConfirm(true); }} style={{ display: "flex", flexDirection: "column", gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
                       <FormField label="Reason for dispute" hint="At least 20 characters. An arbiter will read this." required>
                         <textarea
                           className="inp"

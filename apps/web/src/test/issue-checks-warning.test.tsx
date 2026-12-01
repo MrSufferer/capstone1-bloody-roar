@@ -4,8 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { IssueDetailView } from "../components/marketplace/issue-detail-view";
 
-const { request, session, uploadFile } = vi.hoisted(() => ({ request: vi.fn(), uploadFile: vi.fn(), session: { user: { id: "client", role: "CLIENT", walletAddress: "0x1111111111111111111111111111111111111111" } } }));
+const { request, replace, session, uploadFile } = vi.hoisted(() => ({ request: vi.fn(), replace: vi.fn(), uploadFile: vi.fn(), session: { user: { id: "client", role: "CLIENT", walletAddress: "0x1111111111111111111111111111111111111111" } } }));
 vi.mock("../lib/graphql-client", async (original) => ({ ...await original<object>(), graphqlRequest: request }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace }), usePathname: () => "/issues/issue", useSearchParams: () => new URLSearchParams() }));
 vi.mock("../lib/upload", () => ({ uploadFile }));
 vi.mock("../lib/store/use-auth-store", () => ({ useAuthStore: (selector: (state: typeof session) => unknown) => selector(session) }));
 vi.mock("../lib/ui-preferences", () => ({ useUiPreferences: () => ({ theme: "light", t: (key: string) => key === "comments" ? "Discussion" : key }) }));
@@ -30,6 +31,7 @@ async function showIssue() {
 beforeEach(() => {
   noChecks = true; cases = []; session.user = { ...session.user, id: "client", role: "CLIENT" };
   request.mockReset();
+  replace.mockReset();
   request.mockImplementation(async (query: string) => {
     if (query.includes("query IssueDetail") || query.includes("query IssueActions")) return { issue: {
       id: "issue", title: "Fix addition", description: "Fix the sum function.", category: "BUG_FIX", status: "OPEN",
@@ -52,7 +54,7 @@ beforeEach(() => {
     throw new Error(`Unexpected query: ${query}`);
   });
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); });
 
 describe("workroom discussion and bounty management", () => {
   it("shows the abbreviated fee in the escrow summary", async () => {
@@ -149,6 +151,31 @@ describe("workroom discussion and bounty management", () => {
     const comment = await screen.findByText("Round to two places.");
     await waitFor(() => expect(comment.closest("article")).toHaveFocus());
     expect(within(screen.getByRole("group", { name: "Replies" })).getByText("Round to two places.")).toBe(comment);
+  });
+
+  it("opens a discussion link on overview and replaces it with the next selected tab", async () => {
+    window.history.replaceState(null, "", "/issues/issue?tab=delivery&discussion=comment-1");
+    renderIssue(undefined, "comment-1");
+    expect(await screen.findByRole("tab", { name: /overview/i })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("tab", { name: /delivery/i }));
+    expect(replace).toHaveBeenCalledWith("/issues/issue?tab=delivery", { scroll: false });
+  });
+
+  it("saves the selected tab in the URL", async () => {
+    await showIssue();
+    fireEvent.click(await screen.findByRole("tab", { name: /delivery/i }));
+    expect(window.location.search).toBe("?tab=delivery");
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it.each(["Discussion", "Manage source & checks", "Edit bounty"])("saves overview in the URL when %s leaves another tab", async (name) => {
+    window.history.replaceState(null, "", "/issues/issue?tab=delivery");
+    await showIssue();
+    expect(await screen.findByRole("tab", { name: /delivery/i })).toHaveAttribute("aria-selected", "true");
+    if (name !== "Discussion") fireEvent.click(screen.getByLabelText("Manage bounty"));
+    fireEvent.click(screen.getByRole("button", { name: name === "Discussion" ? /^Discussion/ : name }));
+    expect(screen.getByRole("tab", { name: /overview/i })).toHaveAttribute("aria-selected", "true");
+    expect(window.location.search).toBe("?tab=overview");
   });
 
   it("previews attached images outside the reply text and only posts images still in the draft", async () => {

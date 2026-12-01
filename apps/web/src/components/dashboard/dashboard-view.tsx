@@ -48,7 +48,7 @@ export function DashboardView() {
   const [claiming, setClaiming] = useState(false);
   const [, setClaimNotice] = useToastState("success");
 
-  const { data, error, isPending: loading } = useQuery(dashboardQueryOptions(user?.id));
+  const { data, error, isPending: loading, refetch } = useQuery(dashboardQueryOptions(user?.id));
 
   useEffect(() => {
     if (error) setError(error.message);
@@ -141,6 +141,11 @@ export function DashboardView() {
 
             {loading ? (
               <div className="space-y-3 p-4">{[0, 1, 2].map((key) => <div key={key} className="h-14 animate-pulse rounded-md bg-[var(--sunk)]" />)}</div>
+            ) : !data ? (
+              <div role="alert" className="px-6 py-12 text-center">
+                <p className="font-semibold text-[var(--ink)]">Your dashboard could not be loaded</p>
+                <button type="button" className="btn btn-o btn-sm mt-4" onClick={() => void refetch()}>Try again</button>
+              </div>
             ) : (
               <>
                 {applications.map((application) => {

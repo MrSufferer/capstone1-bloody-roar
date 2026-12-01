@@ -36,6 +36,7 @@ async function show() {
 }
 afterEach(() => {
   cleanup();
+  window.history.replaceState(null, "", "/");
   session.user.id = "dev";
   session.user.role = "DEVELOPER";
 });

@@ -23,11 +23,15 @@ vi.mock("../components/marketplace/issue-comments", () => ({ IssueComments: () =
 vi.mock("../components/chat/chat-room", () => ({ IssueChatRoom: () => null }));
 
 const person = (id: string) => ({ id, name: id, walletAddress: "0x2222222222222222222222222222222222222222", reputationScore: 0, isGithubVerified: false });
-const prepared = { intentId: "intent", method: "submitWork", contractAddress: "0xescrow", data: "0x", value: "0" };
+const prepared = { expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(), intentId: "intent", method: "submitWork", contractAddress: "0xescrow", data: "0x", value: "0" };
 let drafts: number;
+let expiresAt: string;
+let intentStatus: string;
 
 beforeEach(() => {
   drafts = 0;
+  expiresAt = prepared.expiresAt;
+  intentStatus = "SUBMITTED";
   send.mockReset();
   send.mockResolvedValue(undefined);
   request.mockReset();
@@ -41,14 +45,14 @@ beforeEach(() => {
       viewerSubmissions: [],
     } };
     if (query.includes("mutation CreateDraft")) { drafts += 1; return { createSubmissionDraft: { id: `draft-${drafts}` } }; }
-    if (query.includes("mutation PrepareSubmit")) return { prepareSubmitWork: prepared };
+    if (query.includes("mutation PrepareSubmit")) return { prepareSubmitWork: { ...prepared, expiresAt } };
     if (query.includes("TaskSubmissions")) return { submissions: [] };
-    if (query.includes("MyTransactions")) return { myTransactions: [{ ...prepared, id: "intent", status: "SUBMITTED", txHash: "0xabc", failureReason: null }] };
+    if (query.includes("MyTransactions")) return { myTransactions: [{ ...prepared, id: "intent", status: intentStatus, txHash: "0xabc", failureReason: null }] };
     if (query.includes("UnreadMessages")) return { unreadMessageCount: 0 };
     return {};
   });
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); });
 
 async function openDelivery() {
   await act(async () => { render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><IssueDetailView issueId="issue" /></QueryClientProvider>); });
@@ -93,5 +97,48 @@ describe("developer submission steps (US-39)", () => {
     await act(async () => { fireEvent.click(sign); });
     expect(send).toHaveBeenCalledWith([prepared], expect.any(Function), session.user.walletAddress);
     expect(await screen.findByText("Sent")).toBeInTheDocument();
+  });
+
+  async function prepareDelivery() {
+    const form = await openDelivery();
+    await act(async () => { fireEvent.click(within(form).getByRole("button", { name: "Save draft to run tests" })); });
+    await act(async () => { fireEvent.click(within(form).getByRole("button", { name: "Simulate passing run" })); });
+    await act(async () => { fireEvent.click(within(form).getByRole("button", { name: "Prepare submission" })); });
+    return form;
+  }
+
+  it("does not sign a prepared call that has expired and asks to prepare again", async () => {
+    expiresAt = new Date(Date.now() - 1000).toISOString();
+    const form = await prepareDelivery();
+    await act(async () => { fireEvent.click(within(form).getByRole("button", { name: "Submit for review" })); });
+    expect(send).not.toHaveBeenCalled();
+    expect(within(form).getByRole("button", { name: "Prepare submission" })).toBeEnabled();
+  });
+
+  it("unlocks Prepare after a failed send", async () => {
+    send.mockRejectedValue(new Error("User rejected the request."));
+    const form = await prepareDelivery();
+    await act(async () => { fireEvent.click(within(form).getByRole("button", { name: "Submit for review" })); });
+    expect(within(form).getByRole("button", { name: "Prepare submission" })).toBeEnabled();
+    expect(within(form).getByRole("button", { name: "Submit for review" })).toBeDisabled();
+    expect(screen.queryByTestId("transaction-status")).toBeNull();
+  });
+
+  it("shows Failed when a sent transaction reverts", async () => {
+    intentStatus = "FAILED";
+    send.mockImplementation(async (_calls, record: (id: string, hash: string) => Promise<void>) => {
+      await record("intent", "0xabc");
+      throw new Error("The transaction failed on-chain.");
+    });
+    const form = await prepareDelivery();
+    await act(async () => { fireEvent.click(within(form).getByRole("button", { name: "Submit for review" })); });
+    expect(await screen.findByText("Failed")).toBeInTheDocument();
+  });
+
+  it("restores the selected tab after a reload", async () => {
+    await openDelivery();
+    cleanup();
+    await act(async () => { render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><IssueDetailView issueId="issue" /></QueryClientProvider>); });
+    expect(await screen.findByRole("tab", { name: /delivery/i })).toHaveAttribute("aria-selected", "true");
   });
 });
