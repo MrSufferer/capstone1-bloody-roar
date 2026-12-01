@@ -37,6 +37,7 @@ const chatFile = (fileMime: string, over: Record<string, unknown> = {}) => ({
   uploaderId: "client-1",
   fileName: "my file.bin",
   fileMime,
+  sha256: "a".repeat(64),
   fileUrl: "http://localhost/api/uploads?key=client-1%2Ffile.bin",
   issueId: "issue-1",
   messageId: "msg-1",
@@ -66,18 +67,19 @@ describe("chat file download", () => {
     expect(response.headers.get("Content-Disposition")).toBe('attachment; filename="my_file.bin"');
   });
 
-  it("shows a verified chat PNG inline with nosniff", async () => {
-    state.attachment = chatFile("image/png");
+  it.each(["image/png", "image/jpeg", "image/gif", "image/webp"])("shows a verified chat %s inline with nosniff", async (mime) => {
+    state.attachment = chatFile(mime);
     const response = await get();
-    expect(response.headers.get("Content-Type")).toBe("image/png");
+    expect(response.headers.get("Content-Type")).toBe(mime);
     expect(response.headers.get("Content-Disposition")).toBe('inline; filename="my_file.bin"');
     expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
   });
 
-  it("keeps SVG, non-chat images and unverified chat images as attachments", async () => {
+  it("keeps SVG, non-chat images, unscanned and legacy chat images as attachments", async () => {
     for (const file of [
       chatFile("image/svg+xml"),
-      chatFile("image/png", { purpose: "DELIVERY", issue: room.issue }),
+      chatFile("image/png", { purpose: "DELIVERY", issue: room.issue, message: null, conversation: null }),
+      chatFile("image/png", { sha256: null }),
       chatFile("image/png", { status: "PENDING" }),
     ]) {
       state.attachment = file;

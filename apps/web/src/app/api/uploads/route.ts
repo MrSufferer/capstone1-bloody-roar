@@ -253,7 +253,7 @@ export async function GET(request: Request) {
   };
   const s3 = getS3Storage();
   const safeName = safeFileName(attachment.fileName).replace(/["\\]/g, "_");
-  const inlineImage = attachment.purpose === "CHAT" && attachment.status === "ATTACHED" && INLINE_CHAT_IMAGES.includes(attachment.fileMime as never);
+  const inlineImage = attachment.purpose === "CHAT" && attachment.status === "ATTACHED" && Boolean(attachment.sha256) && INLINE_CHAT_IMAGES.includes(attachment.fileMime as never);
   const contentType = inlineImage ? attachment.fileMime : "application/octet-stream";
   const disposition = `${inlineImage ? "inline" : "attachment"}; filename="${safeName}"`;
   if (s3) {
