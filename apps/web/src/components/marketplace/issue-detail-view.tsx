@@ -10,12 +10,12 @@ import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { issueStatus } from "@/lib/issue-status";
 import { canWriteIssueChat } from "@/lib/chat-access";
-import { AlertTriangle, ArrowLeft, Eye, MessageSquare, ShieldCheck, Users, ExternalLink, Clock } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ChevronDown, Eye, MessageSquare, Ellipsis, ShieldCheck, Users, ExternalLink, Clock } from "lucide-react";
 import { GraphQLRequestError, graphqlRequest } from "@/lib/graphql-client";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@/lib/store/use-auth-store";
 import { IssueChatRoom as ChatRoom } from "@/components/chat/chat-room";
-import { SourcePanel } from "@/components/issues/source-panel";
+import { SourcePanel, type Source } from "@/components/issues/source-panel";
 import { TestRunPanel } from "@/components/issues/test-run-panel";
 import { TransactionStatus } from "@/components/escrow/transaction-status";
 import { TestCasePanel } from "@/components/issues/test-case-panel";
@@ -39,12 +39,14 @@ const signFundingIntent: typeof FundingIntent.signFundingIntent = async (...args
 const defaultDeliveryDeadline = () => new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
 
 const UNREAD_QUERY = `query UnreadMessages($issueId: String!) { unreadMessageCount(issueId: $issueId) }`;
+const UNREAD_DISCUSSION = `query UnreadDiscussion($issueId: ID!) { unreadNotificationIds(discussionIssueId: $issueId) }`;
+const MARK_DISCUSSION_READ = `mutation MarkDiscussionRead($ids: [String!]!) { markAllNotificationsRead(ids: $ids) }`;
 
 const ISSUE_QUERY = `
   query IssueDetail($id: ID!, $initial: Boolean! = false, $includeApplications: Boolean! = false) {
     issue(id: $id) {
       id title description category status githubRepo bountyAmount { formatted raw decimals } requiredSkills difficulty timeEstimate
-      expiresAt viewCount applicationCount createdAt clientId developerId noExecutableTests
+      expiresAt viewCount applicationCount commentCount createdAt clientId developerId noExecutableTests
       escrow { amountRaw }
       reservation @include(if: $initial) { id status amountRaw }
       ownerApplications @include(if: $includeApplications) {
@@ -116,7 +118,7 @@ type DetailTab = (typeof DETAIL_TABS)[number];
 type ReservationRow = { id: string; status: string; chainId: number; contractAddress: string; tokenAddress: string; escrowKey: string; termsHash: string; amountRaw: string; deliveryDeadline: string; clientWallet: string; developerWallet: string };
 
 type ViewerCapabilities = { canApply?: boolean; canSelect: boolean; canFund: boolean; canSubmit: boolean; canRelease: boolean; canRequestChanges: boolean; canDispute: boolean; canProposeSettlement: boolean; canRevokeSettlement: boolean; canAcceptSettlement: boolean; canSubmitEvidence: boolean; canChallengeRuling: boolean; canFinalizeRuling: boolean; canFinalizeArbiterTimeoutSplit: boolean; canClaimMissedDeliveryRefund: boolean; canClaimReviewTimeout: boolean; similarFixIssueId?: string | null; canDeclineReuseOffer?: boolean; reuseOfferUntil?: string | null };
-type IssueDetail = IssueItem & { noExecutableTests: boolean; githubRepo?: string | null; bountyRaw: string; bountyDecimals: number; clientId: string; developerId?: string | null; developer?: IssueItem["client"] | null; viewerCapabilities?: ViewerCapabilities | null; escrow?: { amountRaw?: string; availableActions?: Array<{ action: string; reasonDisabled: string | null }> } | null };
+type IssueDetail = IssueItem & { commentCount: number; noExecutableTests: boolean; githubRepo?: string | null; bountyRaw: string; bountyDecimals: number; clientId: string; developerId?: string | null; developer?: IssueItem["client"] | null; viewerCapabilities?: ViewerCapabilities | null; escrow?: { amountRaw?: string; availableActions?: Array<{ action: string; reasonDisabled: string | null }> } | null };
 type Application = { id: string; status: string; message?: string | null; createdAt: string; reuseOfIssueId?: string | null; developer: IssueItem["client"] & { skills?: string[]; disputesLost?: number } };
 
 type DetailResponse = { issue: (Omit<IssueDetail, "bountyAmount" | "bountyRaw" | "bountyDecimals"> & {
@@ -135,7 +137,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   UI_UX: "Frontend & design", DATA_SCIENCE: "AI & data", DEVOPS: "DevOps", DOCUMENTATION: "Documentation", OTHER: "Other",
 };
 
-export function IssueDetailView({ issueId }: { issueId: string }) {
+export function IssueDetailView({ issueId, discussion }: { issueId: string; discussion?: string | undefined }) {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
   const queryClient = useQueryClient();
@@ -181,12 +183,12 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
     const saved = new URLSearchParams(window.location.search).get("tab");
     setActiveTab(DETAIL_TABS.find((tab) => tab === saved) ?? "overview");
   }, [issueId]);
-  const selectTab = (tab: DetailTab) => {
-    setActiveTab(tab);
-    const url = new URL(window.location.href);
-    url.searchParams.set("tab", tab);
-    window.history.replaceState(window.history.state, "", url);
-  };
+  const [discussionFocus, setDiscussionFocus] = useState<{ commentId?: string; notificationIds?: string[] } | null>(null);
+  const [discussionCount, setDiscussionCount] = useState<number>();
+  const [showChecks, setShowChecks] = useState(false);
+  const bountyMenu = useRef<HTMLDetailsElement>(null);
+  const checksSection = useRef<HTMLDetailsElement>(null);
+  const editHeading = useRef<HTMLHeadingElement>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [actionsUnavailable, setActionsUnavailable] = useState(false);
   const [isWorking, setIsWorking] = useState(false);
@@ -271,6 +273,26 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
     }
   }, [issueId, queryClient, user?.id, setError]);
 
+  const [testSource, setTestSource] = useState<Source | null>(null);
+  const [approvedChecks, setApprovedChecks] = useState<number | null>(null);
+  useEffect(() => {
+    const dismiss = (event: PointerEvent) => {
+      const menu = bountyMenu.current;
+      if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
+    };
+    const escape = (event: KeyboardEvent) => {
+      const menu = bountyMenu.current;
+      if (event.key !== "Escape" || !menu?.open) return;
+      menu.open = false;
+      menu.querySelector("summary")?.focus();
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, []);
   const onExecutableChange = useCallback((hasTests: boolean) => {
     if (checksRequired.current === hasTests) return;
     checksRequired.current = hasTests;
@@ -332,6 +354,37 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
   useEffect(() => () => { if (chainTimer.current !== null) window.clearInterval(chainTimer.current); }, [issueId]);
 
   const isClient = Boolean(user && issue?.clientId === user.id);
+  const canEditBounty = isClient && issue?.status === "OPEN";
+  const { data: unreadDiscussion } = useQuery({
+    queryKey: ["notifications", user?.id, "discussion", issueId],
+    queryFn: ({ signal }) => graphqlRequest<{ unreadNotificationIds: string[] }>(UNREAD_DISCUSSION, { issueId }, signal),
+    enabled: Boolean(user && issue),
+  });
+  const markDiscussionRead = useCallback((ids: string[]) => {
+    if (!ids.length) return;
+    void graphqlRequest(MARK_DISCUSSION_READ, { ids })
+      .then(() => queryClient.invalidateQueries({ queryKey: ["notifications", user?.id] }))
+      .catch(() => undefined);
+  }, [queryClient, user?.id]);
+  useEffect(() => {
+    if (discussion) {
+      setActiveTab("overview");
+      setDiscussionFocus({ commentId: discussion });
+    }
+  }, [discussion, issueId]);
+  useEffect(() => {
+    if (isEditing && activeTab === "overview") {
+      editHeading.current?.focus();
+    }
+  }, [isEditing, activeTab]);
+  const openTab = (tab: typeof activeTab) => {
+    setActiveTab(tab);
+    if (tab !== "overview") setDiscussionFocus(null);
+    if (tab !== "overview" && discussion) return router.replace(`/issues/${issueId}?tab=${tab}`, { scroll: false });
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", tab);
+    window.history.replaceState(window.history.state, "", url);
+  };
   // The server's availability entry for an action; absent means the action does not apply to this task right now.
   const actionOf = (name: string) => issue?.escrow?.availableActions?.find((item) => item.action === name) ?? null;
   const actionEnabled = (name: string) => { const entry = actionOf(name); return Boolean(entry && !entry.reasonDisabled); };
@@ -554,6 +607,8 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
 
   const startEditing = () => {
     if (!issue) return;
+    if (bountyMenu.current) bountyMenu.current.open = false;
+    openTab("overview");
     setEditTitle(issue.title);
     setEditDescription(issue.description);
     setEditCategory(issue.category);
@@ -679,6 +734,13 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
   const newVersion = isClient && (deliveryChanged || Boolean(seenLatestId && latestDelivery && latestDelivery.id !== seenLatestId));
 
   const statusInfo = issueStatus(issue.status);
+  const canFundEscrow = isClient && Boolean(reservationId && issue.viewerCapabilities?.canFund);
+  const canReviewDelivery = isClient && issue.status === "IN_PROGRESS" && submissions.some((submission) => submission.status === "SUBMITTED" || submission.status === "UNDER_REVIEW");
+  const unreadDiscussionIds = unreadDiscussion?.unreadNotificationIds ?? [];
+  const testPanels = <>
+    <SourcePanel key={issue.id} issueId={issue.id} repository={issue.githubRepo ?? null} editable={canEditBounty} onSourceChange={setTestSource} />
+    <TestCasePanel key={`criteria:${issue.id}`} issueId={issue.id} owner={isClient} issueStatus={issue.status} category={issue.category} source={testSource} onExecutableChange={onExecutableChange} onApprovedCountChange={setApprovedChecks} />
+  </>;
 
   return (
     <div className={`br ${theme === "dark" ? "dark" : ""}`}>
@@ -720,6 +782,37 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
                 </Link>
               )}
             </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <button type="button" className="btn btn-o btn-sm" onClick={() => {
+                openTab("overview");
+                setDiscussionFocus({ notificationIds: unreadDiscussionIds });
+              }}>
+                <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                Discussion ({discussionCount ?? issue.commentCount ?? 0})
+                {unreadDiscussionIds.length > 0 && <span className="badge b-info">{unreadDiscussionIds.length} new</span>}
+              </button>
+              {canEditBounty && (
+                <details ref={bountyMenu} className="relative ml-auto">
+                  <summary aria-label="Manage bounty" className="btn btn-o btn-sm list-none cursor-pointer [&::-webkit-details-marker]:hidden">
+                    <Ellipsis className="h-4 w-4" aria-hidden="true" />
+                  </summary>
+                  <div className="absolute right-0 z-20 mt-2 grid w-48 gap-1 rounded-md border border-[var(--line)] bg-[var(--surface)] p-1 shadow-lg [&>button]:rounded [&>button]:px-3 [&>button]:py-2 [&>button]:text-left [&>button]:text-sm [&>button:hover]:bg-[var(--surface-2)] [&>button:disabled]:opacity-50">
+                    <button type="button" disabled={isWorking} onClick={startEditing}>Edit bounty</button>
+                    <button type="button" onClick={() => {
+                      if (bountyMenu.current) bountyMenu.current.open = false;
+                      openTab("overview");
+                      setShowChecks(true);
+                      requestAnimationFrame(() => checksSection.current?.querySelector("summary")?.focus());
+                    }}>Manage source &amp; checks</button>
+                    <button type="button" className="border-t border-[var(--line)] text-[var(--bad)]" disabled={isWorking} onClick={() => {
+                      if (bountyMenu.current) bountyMenu.current.open = false;
+                      bountyMenu.current?.querySelector("summary")?.focus();
+                      void cancel();
+                    }}>Cancel bounty</button>
+                  </div>
+                </details>
+              )}
+            </div>
           </header>
 
           {issue.noExecutableTests === true && (
@@ -739,16 +832,17 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
               role="tab"
               aria-selected={activeTab === "overview"}
               className={activeTab === "overview" ? "on" : ""}
-              onClick={() => selectTab("overview")}
+              onClick={() => openTab("overview")}
             >
               Overview &amp; Scope
             </button>
             <button
               type="button"
               role="tab"
+              id="workroom-delivery-tab"
               aria-selected={activeTab === "delivery"}
               className={activeTab === "delivery" ? "on" : ""}
-              onClick={() => selectTab("delivery")}
+              onClick={() => openTab("delivery")}
             >
               Delivery &amp; Submissions {submissions.length > 0 && <span className="mono">({submissions.length})</span>}
             </button>
@@ -758,7 +852,7 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
                 role="tab"
                 aria-selected={activeTab === "chat"}
                 className={activeTab === "chat" ? "on" : ""}
-                onClick={() => selectTab("chat")}
+                onClick={() => openTab("chat")}
               >
                 Bounty Chat
                 {chatUnread > 0 && (
@@ -771,7 +865,7 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
               role="tab"
               aria-selected={activeTab === "escrow"}
               className={activeTab === "escrow" ? "on" : ""}
-              onClick={() => selectTab("escrow")}
+              onClick={() => openTab("escrow")}
             >
               Escrow terms
             </button>
@@ -787,10 +881,10 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
               {/* TAB 1: OVERVIEW */}
               {activeTab === "overview" && (
                 <>
-                  {isEditing ? (
+                  {isEditing && canEditBounty ? (
                     <section className="card">
                       <div className="card-h">
-                        <h2>Edit Bounty</h2>
+                        <h2 ref={editHeading} tabIndex={-1}>Edit Bounty</h2>
                         <button type="button" className="btn btn-o btn-sm" onClick={() => setIsEditing(false)}>
                           Cancel
                         </button>
@@ -902,6 +996,8 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
                     </section>
                   )}
 
+                  <IssueComments key={user?.id ?? "guest"} issueId={issue.id} ownerId={issue.clientId} focus={discussionFocus} refreshKey={unreadDiscussionIds.join(",")} onCountChange={setDiscussionCount} onViewed={markDiscussionRead} />
+
                   {/* Client: Review Applicants */}
                   {isClient && (issue.status === "OPEN" || issue.status === "AWAITING_FUNDING") && applications.length > 0 && (
                     <section className="card">
@@ -925,18 +1021,7 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
                             />
                           </label>
                         )}
-                        {reservationId && issue.viewerCapabilities?.canFund && (
-                          <button
-                            type="button"
-                            className="btn btn-p btn-sm"
-                            style={{ marginBottom: 12 }}
-                            disabled={isWorking}
-                            onClick={() => void fundEscrow()}
-                          >
-                            Fund escrow
-                          </button>
-                        )}
-                        {reservationId && issue.viewerCapabilities?.canFund && (
+                        {canFundEscrow && (
                           <button type="button" className="btn btn-o btn-sm" style={{ marginBottom: 12 }} disabled={isWorking} onClick={() => void cancelFunding()}>
                             Cancel reservation
                           </button>
@@ -1011,9 +1096,17 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
                     </section>
                   )}
 
-                  <SourcePanel key={issue.id} issueId={issue.id} repository={issue.githubRepo ?? null} editable={isClient && issue.status === "OPEN"} />
-                  <TestCasePanel key={`criteria:${issue.id}`} issueId={issue.id} owner={isClient} issueStatus={issue.status} onExecutableChange={onExecutableChange} />
-                  <IssueComments issueId={issue.id} ownerId={issue.clientId} />
+                  {canEditBounty ? (
+                    <details ref={checksSection} className="card group" open={showChecks} onToggle={(event) => setShowChecks(event.currentTarget.open)}>
+                      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 p-4 text-sm [&::-webkit-details-marker]:hidden">
+                        <ChevronDown className="h-4 w-4 group-open:rotate-180" aria-hidden="true" />
+                        <span className="font-semibold">Source &amp; checks</span>
+                        {testSource?.status === "READY" && <span className="text-[var(--ok)]">Source ready</span>}
+                        {approvedChecks !== null && <span className="text-[var(--ink-3)]">{approvedChecks} approved {approvedChecks === 1 ? "check" : "checks"}</span>}
+                      </summary>
+                      <div className="px-4 pb-4">{testPanels}</div>
+                    </details>
+                  ) : testPanels}
                 </>
               )}
 
@@ -1374,6 +1467,7 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
                     <span className="big mono">{issue.bountyAmount.toLocaleString()}</span>
                     <span className="mono" style={{ color: "var(--gold)" }}>{issue.token.symbol}</span>
                   </div>
+                  <p className="mt-1 text-xs text-[var(--ink-3)]">{feePercent} fee · client pays</p>
                 </div>
 
                 <div style={{ padding: "14px 16px", display: "flex", flexDirection: "column", gap: 12 }}>
@@ -1385,18 +1479,11 @@ export function IssueDetailView({ issueId }: { issueId: string }) {
                     <span><i style={{ background: "var(--ok)" }} /> Developer: <b className="mono">{devShare}</b></span>
                     <span><i style={{ background: "var(--ink-3)" }} /> Fee: <b className="mono">{platformFee}</b></span>
                   </div>
-
-                  {/* Actions for Client */}
-                  {isClient && issue.status === "OPEN" && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                      <Button variant="outline" className="w-full" disabled={isWorking} onClick={startEditing}>
-                        Edit bounty
-                      </Button>
-                      <Button variant="outline" className="w-full" disabled={isWorking} onClick={() => void cancel()}>
-                        Cancel bounty
-                      </Button>
-                    </div>
-                  )}
+                  {canFundEscrow && <button type="button" className="btn btn-p" disabled={isWorking} onClick={() => void fundEscrow()}>Fund escrow</button>}
+                  {canReviewDelivery && <button type="button" className="btn btn-p" onClick={() => {
+                    openTab("delivery");
+                    requestAnimationFrame(() => document.getElementById("workroom-delivery-tab")?.focus());
+                  }}>Review delivery</button>}
 
                   {/* Actions for Developer */}
                   {!user && issue.status === "OPEN" && (

@@ -5,7 +5,7 @@ import { PublicProfileView } from "../components/profile/public-profile-view";
 
 vi.mock("../lib/graphql-client", () => ({ graphqlRequest: async () => ({ user: {
   id: "u", name: "Bob", avatar: null, bio: null, skills: [], location: null, role: "DEVELOPER", walletAddress: "0x1234567890abcdef",
-  reputationScore: 0, completedTaskCount: 0, disputesLost: 0, isGithubVerified: true, githubUsername: "bob-dev", githubUrl: null, linkedinUrl: null, portfolioUrl: null,
+  reputationScore: 0, profileScore: 0, credentials: [], completedTaskCount: 0, disputesLost: 0, isGithubVerified: true, githubUsername: "bob-dev", githubUrl: null, linkedinUrl: null, portfolioUrl: null,
 } }) }));
 
 it("links the verified badge to the GitHub profile", async () => {

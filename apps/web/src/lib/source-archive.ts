@@ -1,7 +1,7 @@
-import { execFile } from "node:child_process";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
+import { readArchiveFile } from "@bloody-roar/shared/source-archive";
+export { readArchiveFile } from "@bloody-roar/shared/source-archive";
 import { sanitizeSourceContext } from "@bloody-roar/shared/source-privacy";
 import { localUploadPath } from "./storage";
 
@@ -15,12 +15,6 @@ export async function snapshotArchivePath(storagePath: string): Promise<{ path: 
   if (!file.startsWith(`${root}${path.sep}`)) return null;
   const stat = await lstat(file).catch(() => null);
   return stat?.isFile() ? { path: file, size: stat.size } : null;
-}
-
-/** Reads one member; the worker packs snapshots with arcname '.', so members are "./<path>". */
-export async function readArchiveFile(archive: string, file: string): Promise<string> {
-  const { stdout } = await promisify(execFile)("tar", ["-xzOf", archive, "--", `./${file}`], { timeout: 10_000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
-  return stdout;
 }
 
 type SourceFile = { path: string; content: string };

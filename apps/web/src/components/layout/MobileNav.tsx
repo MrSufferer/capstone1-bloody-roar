@@ -55,7 +55,7 @@ export function MobileNav() {
           </SheetHeader>
 
           {/* Search bar on Mobile */}
-          <form action="/" method="get" className="relative">
+          <form action="/marketplace" method="get" className="relative">
             <Search className="absolute left-3 top-3 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
             <Input
               type="search"
