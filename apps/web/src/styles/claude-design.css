@@ -185,6 +185,10 @@ body.dark .mark,
   align-items: center;
 }
 
+.search.gs {
+  max-width: 380px;
+}
+
 .search input {
   width: 100%;
   height: 36px;

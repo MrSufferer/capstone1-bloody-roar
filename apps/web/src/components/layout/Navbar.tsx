@@ -47,7 +47,7 @@ export function Navbar() {
           </Link>
 
           {/* Claude Design Top Nav Links */}
-          <nav className="topnav hidden md:flex items-center" aria-label="Main navigation">
+          <nav className="topnav !hidden md:!flex items-center" aria-label="Main navigation">
             <Link
               href="/marketplace"
               className={isMarketplace ? "on" : ""}
@@ -86,10 +86,10 @@ export function Navbar() {
           {isMounted && (
             <Link
               href="/issues/create"
-              className="btn btn-p hidden sm:inline-flex items-center gap-1.5 ml-2"
+              className="btn btn-p !hidden sm:!inline-flex items-center gap-1.5 ml-2" aria-label={t("createBounty") || "Post a bounty"}
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>{t("createBounty") || "Post a bounty"}</span>
+              <span className="hidden lg:inline">{t("createBounty") || "Post a bounty"}</span>
             </Link>
           )}
 
