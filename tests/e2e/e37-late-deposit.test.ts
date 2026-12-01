@@ -20,7 +20,10 @@ test("E37: a deposit for a reservation whose application left PENDING is flagged
   await externalDeposit(f, reservation);
   await waitFor(async () => (await f.prisma.fundingReservation.findUnique({ where: { id } }))?.status === "MISMATCHED");
   expect((await f.prisma.application.findUniqueOrThrow({ where: { id: f.applicationId } })).status).toBe(before);
-  expect((await f.prisma.issue.findUniqueOrThrow({ where: { id: f.issueId } })).status).not.toBe("IN_PROGRESS");
+  const issue = await f.prisma.issue.findUniqueOrThrow({ where: { id: f.issueId } });
+  expect(issue.status).toBe("OPEN");
+  expect(issue.developerId).toBeNull();
+  expect(await f.prisma.escrowProjection.count({ where: { issueId: f.issueId } })).toBe(0);
   for (const userId of [f.client.id, f.developer.id, f.admin.id])
-    expect(await f.prisma.notification.count({ where: { userId, type: "DEPOSIT_MISMATCHED", data: { path: ["issueId"], equals: f.issueId } } })).toBe(1);
+    expect(await f.prisma.notification.count({ where: { userId, type: "DEPOSIT_MISMATCHED", AND: [{ data: { path: ["issueId"], equals: f.issueId } }, { data: { path: ["reasons"], equals: "application" } }] } })).toBe(1);
 }, 120_000);
