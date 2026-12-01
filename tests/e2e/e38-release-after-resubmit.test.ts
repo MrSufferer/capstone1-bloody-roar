@@ -6,7 +6,8 @@ import { gqlAs } from "./harness/gql";
 import { rpc } from "./harness/chain";
 import { claimable, tokenBalance } from "./harness/payout";
 import { releaseFunds, submitWork } from "./harness/work";
-import { encodeEscrowCall } from "@bloody-roar/shared/escrow";
+import { ESCROW_ABI, encodeEscrowCall } from "@bloody-roar/shared/escrow";
+import { encodeErrorResult } from "@bloody-roar/shared";
 beforeAll(() => assertTestDatabase(process.env.TEST_DATABASE_URL));
 test("E38: a release bound to a replaced delivery is refused by the server and the contract", async () => {
   const f = await fixture();
@@ -22,7 +23,7 @@ test("E38: a release bound to a replaced delivery is refused by the server and t
   expect(stale.errors?.[0]?.extensions?.code).toBe("DELIVERY_CHANGED");
   expect(await f.prisma.transactionIntent.count({ where: { issueId: f.issueId } })).toBe(intents);
   const direct = await rpc("eth_sendTransaction", [{ from: f.accounts[2], to: escrow, gas: "0x500000", data: encodeEscrowCall("releaseFunds", { escrowId: reservation.escrowKey, expectedDeliveryHash: a.deliveryHash }) }]).then(() => "sent", (error: Error) => error.message);
-  expect(direct).toContain("DeliveryChanged");
+  expect(direct).toContain(encodeErrorResult({ abi: ESCROW_ABI, errorName: "DeliveryChanged", args: [a.deliveryHash, b.deliveryHash] }));
   expect(await snapshot()).toEqual(before);
   await releaseFunds(f);
   const after = await snapshot();
