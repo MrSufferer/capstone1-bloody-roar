@@ -23,7 +23,9 @@ test("E38: a release bound to a replaced delivery is refused by the server and t
   expect(stale.errors?.[0]?.extensions?.code).toBe("DELIVERY_CHANGED");
   expect(await f.prisma.transactionIntent.count({ where: { issueId: f.issueId } })).toBe(intents);
   const direct = await rpc("eth_sendTransaction", [{ from: f.accounts[2], to: escrow, gas: "0x500000", data: encodeEscrowCall("releaseFunds", { escrowId: reservation.escrowKey, expectedDeliveryHash: a.deliveryHash }) }]).then(() => "sent", (error: Error) => error.message);
-  expect(direct).toContain(encodeErrorResult({ abi: ESCROW_ABI, errorName: "DeliveryChanged", args: [a.deliveryHash, b.deliveryHash] }));
+  expect(direct).toMatch(new RegExp(`DeliveryChanged|${encodeErrorResult({ abi: ESCROW_ABI, errorName: "DeliveryChanged", args: [a.deliveryHash, b.deliveryHash] }).slice(0, 10)}`));
+  expect(direct).toContain(a.deliveryHash.slice(2));
+  expect(direct).toContain(b.deliveryHash.slice(2));
   expect(await snapshot()).toEqual(before);
   await releaseFunds(f);
   const after = await snapshot();
