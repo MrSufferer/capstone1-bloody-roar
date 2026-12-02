@@ -80,6 +80,8 @@ function jsonLiteral(value: string) {
   }
 }
 
+export const LITERAL_ERROR = "Comparison values must be single source-code literals";
+
 const numberLiteral = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 const stringLiteral = /^(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*')$/;
 
@@ -100,7 +102,7 @@ export function staticCheck(test: GeneratedTest, framework: TestgenFramework, fi
   for (const literal of [test.actualLiteral, test.expectedLiteral]) {
     const value = literal.trim();
     if (!numberLiteral.test(value) && !stringLiteral.test(value) && !(python ? /^(True|False|None)$/ : /^(true|false|null)$/).test(value) && (python || jsonLiteral(value) === null)) {
-      errors.push("Comparison values must be single source-code literals");
+      errors.push(LITERAL_ERROR);
       break;
     }
   }

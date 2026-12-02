@@ -85,7 +85,9 @@ export function TestGenerationProgress({ run, brief, busy, canGenerate, onCancel
       {dropped.map(({ id, reason }) => <li key={id} className="break-words">No verified test for {id}: {reason}. Add a clearer example or write the test by hand.</li>)}
     </ul>}
     {run.status === "FAILED" && <>
-      <p role="alert" className="text-[var(--bad)]">{errors[run.error ?? ""] ?? "AI test generation failed. Try again or write the test by hand."}</p>
+      <p role="alert" className="text-[var(--bad)]">{run.error === "NO_VERIFIED_TESTS" && dropped.some(({ reason }) => reason === "STATIC_LITERAL")
+        ? "AI could not produce a verified test. The expected value must be one concrete value: a number, a quoted string, true, false or null, or JSON for Vitest."
+        : errors[run.error ?? ""] ?? "AI test generation failed. Try again or write the test by hand."}</p>
       <Button type="button" variant="outline" size="sm" disabled={busy || !canGenerate} onClick={onRetry}>Retry</Button>
     </>}
   </section>;

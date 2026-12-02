@@ -6,7 +6,7 @@ import { scanAndMask } from "@bloody-roar/shared/ai/scanner";
 import { readArchiveFile } from "@bloody-roar/shared/source-archive";
 import { classifyFailure } from "@bloody-roar/shared/test-verdict";
 import {
-  BugBrief, GeneratedTests, GENERATE_MESSAGE, REPAIR_MESSAGE, briefHash, buildMessages, buildRepoContext,
+  BugBrief, GeneratedTests, GENERATE_MESSAGE, LITERAL_ERROR, REPAIR_MESSAGE, briefHash, buildMessages, buildRepoContext,
   instantiate, literalMatches, parseAIJson, receivedFromMessage, staticCheck, type GeneratedTest,
 } from "@bloody-roar/shared/testgen";
 import { notifyNotificationCreated } from "../indexer/notify";
@@ -158,7 +158,7 @@ export async function runTestGeneration({ db, config, now, log }: JobContext, co
         if (test && (!literalMatches(test.actualLiteral, example.actual) || !literalMatches(test.expectedLiteral, example.expected))) issues.push("Test literals do not match the example");
         if (test && [instantiate(test, "obs").path, test.testFilePath].some((file) => paths.has(file))) issues.push("Test path is already in use");
         if (!test || issues.length) {
-          failures.push({ exampleId: id, kind: "STATIC", log: mask(issues.join("\n")).slice(0, 4000) });
+          failures.push({ exampleId: id, kind: issues.length === 1 && issues[0] === LITERAL_ERROR ? "STATIC_LITERAL" : "STATIC", log: mask(issues.join("\n")).slice(0, 4000) });
           continue;
         }
         paths.add(test.testFilePath);

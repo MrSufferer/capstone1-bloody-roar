@@ -132,3 +132,22 @@ test.skipIf(!process.env.TEST_DATABASE_URL || !process.env.DOCKER_TESTS)("accept
     await fixture.cleanup();
   }
 }, 300_000);
+
+test.skipIf(!process.env.TEST_DATABASE_URL)("names an unsupported brief value as the reason when it is the only static problem", async () => {
+  const fixture = await testgenFixture("2", "{a: 2.5}");
+  const key = process.env.DEEPSEEK_API_KEY, custom = process.env.AI_BASE_URL;
+  process.env.DEEPSEEK_API_KEY = "test-provider-key";
+  delete process.env.AI_BASE_URL;
+  try {
+    await runTestGeneration(fixture.ctx, (input, deps) => completeAI(input, { ...deps, fetcher: async () =>
+      Response.json({ choices: [{ message: { content: fixtureCompletion("2", "../src/fee", "{a: 2.5}") } }], usage: { prompt_tokens: 44, completion_tokens: 32 } }) }));
+    const result = await prisma.testGenRun.findUniqueOrThrow({ where: { id: fixture.run.id } });
+    expect(result).toMatchObject({ status: "FAILED", error: "NO_VERIFIED_TESTS", sandboxRuns: 0 });
+    expect(result.examples).toEqual([{ id: "EX-1", status: "dropped", reason: "STATIC_LITERAL" }]);
+  } finally {
+    if (key === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = key;
+    if (custom !== undefined) process.env.AI_BASE_URL = custom;
+    await fixture.cleanup();
+  }
+}, 300_000);
