@@ -61,3 +61,20 @@ test("parses model json with invalid backslash escapes, fences and surrounding t
   expect(() => parseAIJson("no json here")).toThrow("The model returned invalid JSON.");
   expect(() => parseAIJson('{"a": tru}')).toThrow();
 });
+
+test("accepts JSON object and array literals for vitest only and compares them canonically", () => {
+  const literalError = (framework: "VITEST" | "PYTEST", expectedLiteral: string) => staticCheck(
+    framework === "VITEST" ? { ...row, expectedLiteral } : { ...row, expectedLiteral, testFilePath: "__bloodyroar__/test_fee.py", testCode: '@pytest.mark.parametrize("x", [1], ids=["[TC:{{ID}}]"])\ndef test_fee(x):\n    assert fee(100) == __BR_EXPECT__\n' },
+    framework, fileTree,
+  ).includes("Comparison values must be single source-code literals");
+  for (const [framework, literal, rejected] of [
+    ["VITEST", '{"a":1,"b":[2,null]}', false], ["VITEST", "[1, 2]", false], ["VITEST", "[]", false],
+    ["VITEST", "{a:1}", true], ["VITEST", '{"a":1', true], ["VITEST", "[1, foo()]", true], ["VITEST", "2.5", false],
+    ["PYTEST", '{"a": 1}', true], ["PYTEST", "[1, 2]", true], ["PYTEST", "None", false], ["PYTEST", "2.5", false],
+  ] as const) expect(literalError(framework, literal), `${framework} ${literal}`).toBe(rejected);
+  for (const [literal, brief, matches] of [
+    ['{"b":2,"a":1}', '{"a":1, "b":2}', true], ["[1, 2]", " [1,2] ", true], ['{"a":{"y":1,"x":2}}', '{"a":{"x":2,"y":1}}', true],
+    ["[1,2]", "[2,1]", false], ['{"a":1}', '{"a":"1"}', false], ['{"a":1', '{"a":1}', false], ['{"a":1}', '{"a":1,"b":2}', false],
+    ["2", "2.5", false], ["'abc'", "abc", true],
+  ] as const) expect(literalMatches(literal, brief), `${literal} vs ${brief}`).toBe(matches);
+});
