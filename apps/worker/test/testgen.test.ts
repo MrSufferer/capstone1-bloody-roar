@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { buildMessages, buildRepoContext, instantiate, literalMatches, receivedFromMessage, staticCheck } from "@bloody-roar/shared/testgen";
+import { buildMessages, buildRepoContext, instantiate, literalMatches, parseAIJson, receivedFromMessage, staticCheck } from "@bloody-roar/shared/testgen";
 import { fixtureCompletion } from "./testgen-fixture";
 
 const fileTree = [{ path: "src/fee.ts" }, { path: "src/other.ts" }, { path: "doc/notes.ts" }];
@@ -51,4 +51,13 @@ test("instantiates separate files and extracts real reporter values", () => {
   expect(receivedFromMessage("AssertionError: expected 2 to be 2.5 // Object.is equality")).toBe("2");
   expect(receivedFromMessage("E       assert 2 == 2.5")).toBe("2");
   expect(receivedFromMessage("x".repeat(400))).toHaveLength(300);
+});
+
+test("parses model json with invalid backslash escapes, fences and surrounding text", () => {
+  const raw = '```json\n{"cases":[{"testCode":"it(\\"\\[TC:{{ID}}\\] x\\", () => expect(/\\d+/.test(\\"\\\\[\\")))"}]}\n```';
+  const parsed = parseAIJson(raw) as { cases: Array<{ testCode: string }> };
+  expect(parsed.cases[0]?.testCode).toBe('it("[TC:{{ID}}] x", () => expect(/\\d+/.test("\\[")))');
+  expect(parseAIJson('note {"a":"\\u00e9\\n\\\\"} done')).toEqual({ a: "é\n\\" });
+  expect(() => parseAIJson("no json here")).toThrow("The model returned invalid JSON.");
+  expect(() => parseAIJson('{"a": tru}')).toThrow();
 });

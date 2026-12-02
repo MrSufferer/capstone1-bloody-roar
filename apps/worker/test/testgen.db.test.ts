@@ -100,3 +100,35 @@ for (const [mode, literals] of [["rejects", ["2.5", '"2.5"']], ["accepts", ['" 2
     }
   }, 300_000);
 }
+
+test.skipIf(!process.env.TEST_DATABASE_URL || !process.env.DOCKER_TESTS)("accepts invalid json escapes and keeps verified tests when a repair reply is not json", async () => {
+  const fixture = await testgenFixture("2", "2.5", [{ id: "EX-2", input: "fee(200)", actual: "4", expected: "5" }]);
+  const key = process.env.DEEPSEEK_API_KEY, custom = process.env.AI_BASE_URL;
+  process.env.DEEPSEEK_API_KEY = "test-provider-key";
+  delete process.env.AI_BASE_URL;
+  const first = JSON.parse(fixtureCompletion());
+  const second = JSON.parse(fixtureCompletion("4", "../src/missing", "5"));
+  first.cases.push({ ...second.cases[0], exampleId: "EX-2", testFilePath: "__bloodyroar__/fee_two.test.ts" });
+  const replies = [
+    "```json\n" + JSON.stringify(first).replaceAll("[TC:{{ID}}]", "\\[TC:{{ID}}\\]").replace("fee(100)\\\"", "fee(100) \\d\\\"") + "\n```",
+    '{"cases": [ not json',
+  ];
+  let call = 0;
+  try {
+    await runTestGeneration(fixture.ctx, (input, deps) => completeAI(input, { ...deps, fetcher: async () =>
+      Response.json({ choices: [{ message: { content: replies[Math.min(call++, replies.length - 1)] } }], usage: { prompt_tokens: 44, completion_tokens: 32 } }) }));
+    const result = await prisma.testGenRun.findUniqueOrThrow({ where: { id: fixture.run.id } });
+    const cases = await prisma.testCase.findMany({ where: { issueId: fixture.issue.id } });
+    expect(result.status, result.error ?? "").toBe("DONE");
+    expect(result.calls).toBe(2);
+    expect(result.examples).toEqual([{ id: "EX-1", status: "verified" }, { id: "EX-2", status: "dropped", reason: "INVALID_JSON" }]);
+    expect(cases).toHaveLength(1);
+    expect(cases[0]).toMatchObject({ criterionRef: "EX-1", validation: { rerun: "stable" } });
+    expect(cases[0]?.testCode).toContain(`[TC:${cases[0]?.id}]`);
+  } finally {
+    if (key === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = key;
+    if (custom !== undefined) process.env.AI_BASE_URL = custom;
+    await fixture.cleanup();
+  }
+}, 300_000);

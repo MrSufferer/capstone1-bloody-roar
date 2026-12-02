@@ -7,7 +7,7 @@ import { readArchiveFile } from "@bloody-roar/shared/source-archive";
 import { classifyFailure } from "@bloody-roar/shared/test-verdict";
 import {
   BugBrief, GeneratedTests, GENERATE_MESSAGE, REPAIR_MESSAGE, briefHash, buildMessages, buildRepoContext,
-  instantiate, literalMatches, receivedFromMessage, staticCheck, type GeneratedTest,
+  instantiate, literalMatches, parseAIJson, receivedFromMessage, staticCheck, type GeneratedTest,
 } from "@bloody-roar/shared/testgen";
 import { notifyNotificationCreated } from "../indexer/notify";
 import { dependencyCacheDir, runInSandbox } from "../runner/sandbox";
@@ -23,7 +23,7 @@ type Progress = { id: string; status: "checking" | "verified" | "needs_info" | "
 const mask = (text: string) => scanAndMask(text).content;
 
 function parseOutput(text: string) {
-  return GeneratedTests.parse(JSON.parse(text));
+  return GeneratedTests.parse(parseAIJson(text));
 }
 
 export async function runTestGeneration({ db, config, now, log }: JobContext, complete = completeAI) {
@@ -209,7 +209,15 @@ export async function runTestGeneration({ db, config, now, log }: JobContext, co
         await save({ stage: "REPAIRING", repairAttempt: round });
         history.push({ role: "assistant", content: mask(response) }, { role: "user", content: mask(REPAIR_MESSAGE + JSON.stringify(failures)) });
         response = await ask(4000);
-        failures = await verify(parseOutput(response), failures.map(({ exampleId }) => exampleId));
+        let repaired: ReturnType<typeof parseOutput>;
+        try {
+          repaired = parseOutput(response);
+        } catch {
+          for (const { exampleId: id } of failures) examples.set(id, { id, status: "dropped", reason: "INVALID_JSON" });
+          failures = [];
+          break;
+        }
+        failures = await verify(repaired, failures.map(({ exampleId }) => exampleId));
       }
     }
     for (const { exampleId: id, kind } of failures) examples.set(id, { id, status: "dropped", reason: kind });
