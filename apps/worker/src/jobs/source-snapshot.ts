@@ -115,7 +115,7 @@ export const sourceSnapshotJob: Job = {
           context: sourceContext(files, `${snapshot.issue.title} ${snapshot.issue.description}`), status: "READY", processingToken: null, error: null },
       });
       if (!saved.count) await rm(storagePath, { force: true });
-      else await prepareDependencies({ snapshotPath: storagePath, framework: detected.framework, cacheDir: dependencyCacheDir(config.snapshotDir, sha256, detected.framework) }).catch(() => {
+      else void prepareDependencies({ snapshotPath: storagePath, framework: detected.framework, cacheDir: dependencyCacheDir(config.snapshotDir, sha256, detected.framework) }).catch(() => {
         log?.warn({ issueId: snapshot.issueId }, "Snapshot dependency cache preparation failed");
       });
     } catch (error) {
