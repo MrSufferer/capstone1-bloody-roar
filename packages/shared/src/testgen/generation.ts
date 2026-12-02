@@ -140,5 +140,5 @@ export function instantiate(test: GeneratedTest, which: "obs" | "fin") {
 
 export function receivedFromMessage(message: string): string {
   return (message.match(/expected (.+?) to (?:be|equal|deeply equal|strictly equal)\b/)?.[1] ??
-    message.match(/\bassert\s+(.+?)\s*==/)?.[1] ?? message.slice(0, 300)).trim();
+    message.match(/^E\s+(?:AssertionError:\s*)?assert\s+(.+?)\s*==/m)?.[1] ?? message.match(/\bassert\s+(.+?)\s*==/)?.[1] ?? message.slice(0, 300)).trim();
 }

@@ -78,3 +78,10 @@ test("accepts JSON object and array literals for vitest only and compares them c
     ["2", "2.5", false], ["'abc'", "abc", true],
   ] as const) expect(literalMatches(literal, brief), `${literal} vs ${brief}`).toBe(matches);
 });
+
+test("takes the value pytest substituted into the assertion, not the source expression", () => {
+  const message = 'result = False\n\n    @pytest.mark.parametrize(\n        "result",\n        [isinstance(parse_one("SELECT 1; SELECT 2"), exp.Block)],\n        ids=["[TC:fin-EX-1]"],\n    )\n    def test_parse_one_block(result):\n>       assert result == True\nE       assert False == True\n\n__bloodyroar__/test_parse_one_block.py:11: AssertionError';
+  expect(receivedFromMessage(message)).toBe("False");
+  expect(receivedFromMessage(">       assert adjust(7) == 9\nE       assert 8 == 9\nE        +  where 8 = adjust(7)")).toBe("8");
+  expect(receivedFromMessage("E       AssertionError: assert 'a' == 'b'")).toBe("'a'");
+});
