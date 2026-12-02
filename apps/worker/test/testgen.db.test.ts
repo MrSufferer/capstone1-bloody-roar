@@ -151,3 +151,25 @@ test.skipIf(!process.env.TEST_DATABASE_URL)("names an unsupported brief value as
     await fixture.cleanup();
   }
 }, 300_000);
+
+test.skipIf(!process.env.TEST_DATABASE_URL || !process.env.DOCKER_TESTS)("never verifies a test whose final variant also passes", async () => {
+  const fixture = await testgenFixture();
+  const key = process.env.DEEPSEEK_API_KEY, custom = process.env.AI_BASE_URL;
+  process.env.DEEPSEEK_API_KEY = "test-provider-key";
+  delete process.env.AI_BASE_URL;
+  const reply = fixtureCompletion().replace("expect(fee(100))", "expect(expect.anything())");
+  try {
+    await runTestGeneration(fixture.ctx, (input, deps) => completeAI(input, { ...deps, fetcher: async () =>
+      Response.json({ choices: [{ message: { content: reply } }], usage: { prompt_tokens: 44, completion_tokens: 32 } }) }));
+    const result = await prisma.testGenRun.findUniqueOrThrow({ where: { id: fixture.run.id } });
+    expect(result.sandboxRuns).toBeGreaterThan(0);
+    expect(result).toMatchObject({ status: "FAILED", error: "NO_VERIFIED_TESTS" });
+    expect(result.examples).toEqual([{ id: "EX-1", status: "dropped", reason: "FIN_PASSED" }]);
+    expect(await prisma.testCase.count({ where: { issueId: fixture.issue.id } })).toBe(0);
+  } finally {
+    if (key === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = key;
+    if (custom !== undefined) process.env.AI_BASE_URL = custom;
+    await fixture.cleanup();
+  }
+}, 300_000);

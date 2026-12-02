@@ -31,6 +31,7 @@ test("checks test format, relative imports, deterministic APIs and literals", ()
     [row.testCode.replace("test(", "test.only("), row.testFilePath], [row.testCode + " fetch('x')", row.testFilePath],
     [row.testCode + " Date.now()", row.testFilePath], [row.testCode + " Math.random()", row.testFilePath],
     [row.testCode.replace("../src/fee", "../src/missing"), row.testFilePath],
+    [row.testCode, "__bloodyroar__/vitest.config.ts"], [row.testCode, "__bloodyroar__/conftest.py"], [row.testCode, "__bloodyroar__/sitecustomize.py"],
   ]) expect(staticCheck({ ...row, testFilePath, testCode }, "VITEST", fileTree).length).toBeGreaterThan(0);
   expect(literalMatches("2.5", "2.50")).toBe(true);
   expect(literalMatches("'abc'", "abc")).toBe(true);
