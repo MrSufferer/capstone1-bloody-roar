@@ -203,12 +203,13 @@ export async function runTestGeneration({ db, config, now, log }: JobContext, co
     }
     await save({ stage: "RUNNING_BASE" });
     let failures = await verify(output, [...examples.keys()]);
+    let last = output;
     if (!output.cases.length && output.skipped.length) {
       terminalError = "NO_SUPPORTED_EXAMPLES";
     } else {
       for (let round = 1; round <= 2 && failures.length; round++) {
         await save({ stage: "REPAIRING", repairAttempt: round });
-        history.push({ role: "assistant", content: mask(response) }, { role: "user", content: mask(REPAIR_MESSAGE + JSON.stringify(failures)) });
+        history.push({ role: "assistant", content: JSON.stringify(last, (_key, value: unknown) => typeof value === "string" ? mask(value) : value) }, { role: "user", content: mask(REPAIR_MESSAGE + JSON.stringify(failures)) });
         response = await ask(4000);
         let repaired: ReturnType<typeof parseOutput>;
         try {
@@ -219,6 +220,7 @@ export async function runTestGeneration({ db, config, now, log }: JobContext, co
           failures = [];
           break;
         }
+        last = repaired;
         failures = await verify(repaired, failures.map(({ exampleId }) => exampleId));
       }
     }

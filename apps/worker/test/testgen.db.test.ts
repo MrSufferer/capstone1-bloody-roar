@@ -28,7 +28,8 @@ for (const mode of ["done", "needs info", "repair", "cancel", "path collision", 
           await prisma.issue.update({ where: { id: fixture.issue.id }, data: { briefHash: "changed during generation" } });
         }
         if (mode === "request budget") return Response.json({ choices: [{ message: { content: " " } }], usage: { prompt_tokens: 10_000, completion_tokens: 1 } });
-        return Response.json({ choices: [{ message: { content: fixtureCompletion(mode === "needs info" ? "1.8" : "2", mode === "repair" && calls.length === 1 ? "../src/missing" : "../src/fee") } }], usage: { prompt_tokens: 44, prompt_cache_hit_tokens: calls.length > 1 ? 32 : 0, completion_tokens: 32 } });
+        const content = fixtureCompletion(mode === "needs info" ? "1.8" : "2", mode === "repair" && calls.length === 1 ? "../src/missing" : "../src/fee");
+        return Response.json({ choices: [{ message: { content: mode === "repair" && calls.length === 1 ? content.replace('));"', '));\\n@pytest.mark.parametrize"') : content } }], usage: { prompt_tokens: 44, prompt_cache_hit_tokens: calls.length > 1 ? 32 : 0, completion_tokens: 32 } });
       } }));
       const result = await prisma.testGenRun.findUniqueOrThrow({ where: { id: fixture.run.id } });
       const cases = await prisma.testCase.findMany({ where: { issueId: fixture.issue.id } });
@@ -54,6 +55,8 @@ for (const mode of ["done", "needs info", "repair", "cancel", "path collision", 
         expect(result.calls).toBe(2);
         expect(result.cacheHitTokens).toBe(32);
         expect(calls[1]?.slice(0, 3)).toEqual(calls[0]?.slice(0, 3));
+        const echoed = calls[1]?.find((message) => message.role === "assistant")?.content ?? "";
+        expect((JSON.parse(echoed) as { cases: Array<{ testCode: string }> }).cases[0]?.testCode).toEndWith("\n@pytest.mark.parametrize");
       }
     } finally {
       if (key === undefined) delete process.env.DEEPSEEK_API_KEY;
