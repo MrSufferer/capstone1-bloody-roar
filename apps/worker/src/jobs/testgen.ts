@@ -155,7 +155,7 @@ export async function runTestGeneration({ db, config, now, log }: JobContext, co
         }
         const test = cases[0];
         const issues = test && cases.length === 1 ? staticCheck(test, framework, source.fileTree) : ["Expected one test for this example"];
-        if (test && (!literalMatches(test.actualLiteral, example.actual) || !literalMatches(test.expectedLiteral, example.expected))) issues.push("Test literals do not match the example");
+        if (test && (!literalMatches(test.actualLiteral, example.actual, framework) || !literalMatches(test.expectedLiteral, example.expected, framework))) issues.push("Test literals do not match the example");
         if (test && [instantiate(test, "obs").path, test.testFilePath].some((file) => paths.has(file))) issues.push("Test path is already in use");
         if (!test || issues.length) {
           failures.push({ exampleId: id, kind: issues.length === 1 && issues[0] === LITERAL_ERROR ? "STATIC_LITERAL" : "STATIC", log: mask(issues.join("\n")).slice(0, 4000) });

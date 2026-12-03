@@ -71,7 +71,7 @@ test("accepts JSON object and array literals for vitest only and compares them c
   for (const [framework, literal, rejected] of [
     ["VITEST", '{"a":1,"b":[2,null]}', false], ["VITEST", "[1, 2]", false], ["VITEST", "[]", false],
     ["VITEST", "{a:1}", true], ["VITEST", '{"a":1', true], ["VITEST", "[1, foo()]", true], ["VITEST", "2.5", false],
-    ["PYTEST", '{"a": 1}', true], ["PYTEST", "[1, 2]", true], ["PYTEST", "None", false], ["PYTEST", "2.5", false],
+    ["PYTEST", '{"a": 1}', false], ["PYTEST", "[1, 2]", false], ["PYTEST", "None", false], ["PYTEST", "2.5", false],
   ] as const) expect(literalError(framework, literal), `${framework} ${literal}`).toBe(rejected);
   for (const [literal, brief, matches] of [
     ['{"b":2,"a":1}', '{"a":1, "b":2}', true], ["[1, 2]", " [1,2] ", true], ['{"a":{"y":1,"x":2}}', '{"a":{"x":2,"y":1}}', true],
@@ -93,4 +93,32 @@ test("rejects pytest file names that are not importable module names", () => {
   expect(pathErrors("__bloodyroar__/test_fee.py")).toEqual([]);
   expect(pathErrors("__bloodyroar__/test_rrule_count.test.py")).toEqual(["Invalid test file path: pytest files must be named __bloodyroar__/test_<name>.py using only letters, digits and underscores"]);
   expect(pathErrors("__bloodyroar__/test-fee.py")).toHaveLength(1);
+});
+
+test("accepts python list, tuple and dict literals for pytest and compares them in a typed canonical form", () => {
+  const pythonRow = { ...row, testFilePath: "__bloodyroar__/test_fee.py", testCode: '@pytest.mark.parametrize("x", [1], ids=["[TC:{{ID}}]"])\ndef test_fee(x):\n    assert fee(100) == __BR_EXPECT__\n' };
+  const rejected = (framework: "VITEST" | "PYTEST", expectedLiteral: string) =>
+    staticCheck({ ...(framework === "PYTEST" ? pythonRow : row), expectedLiteral }, framework, fileTree).includes("Comparison values must be single source-code literals");
+  for (const literal of ["[1, 2]", "(1, 2)", "(7,)", "[(7,)]", "()", "{}", "[]", "{'a': {'b': None}}", "{1: 'x', (1, 2): True}", "['a\\'b', \"c\\\"d\"]", "[-3, 2.5e3, False]", "{'user': {'location': {'city': 'Hà Nội'}}}", "[1, 2,]", "00", "1e5"]) {
+    expect(rejected("PYTEST", literal), literal).toBe(false);
+  }
+  for (const literal of ["[1, 2", "foo()", "{1, 2}", "[1, foo]", "f'x'", "b'x'", "{[1]: 2}", "1 + 2", "'a' 'b'", "[1,,2]", "(,)", "{'a' 1}", "[true]", "'''x'''", "[1_000]", "07", "{(1, [2]): 3}", "TRUE", "-[1]", "1.2.3", "['\\012']", "['\\N{DASH}']"]) {
+    expect(rejected("PYTEST", literal), literal).toBe(true);
+  }
+  for (const [literal, brief, matches] of [
+    ["[(7,)]", "[(7,)]", true], ["['s', 'a', 'b', 't']", "['s', 'a', 'b', 't']", true], ["[1]", " [1] ", true],
+    ["(1, 2)", "[1, 2]", false], ["[1, 2]", "(1, 2)", false], ["(7,)", "(7)", false], ["[(7,)]", "[[7]]", false],
+    ["{'b': 2, 'a': 1}", '{"a": 1, "b": 2}', true], ["{'a': {'y': 1, 'x': 2}}", "{'a': {'x': 2, 'y': 1}}", true],
+    ["[True, None]", "[true, null]", true], ["['open', 'two words']", '["open", "two words"]', true],
+    ["['a\\'b']", '["a\'b"]', true], ["['a\\nb']", '["a\\nb"]', true], ["['a\\nb']", "['a\\\\nb']", false],
+    ["{'user': {'location': {'city': 'Hà Nội'}}}", "{'user': {'location': {'city': 'Hà Nội'}}}", true],
+    ["[1]", "[True]", false], ["{1: 'a'}", "{'1': 'a'}", false], ["[1, 2", "[1, 2]", false],
+    ["['open', 'two words']", "['open', 'two', 'words']", false], ["{'a': 1}", "{'a': 1, 'b': 2}", false],
+    ["[1, 2]", "[2, 1]", false], ["{(1, 2): 'x'}", "{(1, 2): 'x'}", true], ["{'a': (1,)}", '{"a": [1]}', false],
+    ["'abc'", "abc", true], ["2.5", "2.50", true], ["None", "None", true], ["2.5", '"2.5"', false],
+  ] as const) expect(literalMatches(literal, brief, "PYTEST"), `${literal} vs ${brief}`).toBe(matches);
+  expect(rejected("VITEST", "(1, 2)")).toBe(true);
+  expect(rejected("VITEST", "[True]")).toBe(true);
+  expect(literalMatches("[1,2]", "[1, 2]", "VITEST")).toBe(true);
+  expect(literalMatches("[1, 2]", "(1, 2)", "VITEST")).toBe(false);
 });
