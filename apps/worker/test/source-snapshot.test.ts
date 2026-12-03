@@ -201,7 +201,8 @@ test.each([
 
 test("maps archive size errors without worker details", async () => {
   const { clientSnapshotError } = await import("../src/jobs/source-snapshot");
-  expect(clientSnapshotError('Traceback (most recent call last):\n  File "/srv/worker/archive.py"\nValueError: Archive exceeds actual size limit')).toBe("The archive is too large. Upload at most 200 MB and 20,000 files.");
+  expect(clientSnapshotError('Traceback (most recent call last):\n  File "/srv/worker/archive.py"\nValueError: Archive exceeds actual size limit')).toBe("The archive is too large. It must unpack to at most 200 MB and 20,000 files.");
+  expect(clientSnapshotError("ValueError: Archive has duplicate entries")).toBe("The archive lists the same file more than once. Create the archive again.");
   expect(clientSnapshotError("Source ref not found")).toBe("Source ref not found");
   expect(clientSnapshotError("fatal: repository '/srv/x' not found")).toBe("Could not process the source. Try uploading it again.");
 });

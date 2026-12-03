@@ -25,8 +25,10 @@ def target(name, size, is_dir, is_regular):
         raise ValueError("Archive contains a link or special file: " + name[:100])
     key = "/".join(parts)
     total += size
-    if key in seen or len(seen) >= 20000 or total > limit:
-        raise ValueError("Archive exceeds file/size limits or has duplicate entries")
+    if key in seen:
+        raise ValueError("Archive has duplicate entries")
+    if len(seen) >= 20000 or total > limit:
+        raise ValueError("Archive exceeds file/size limits")
     seen.add(key)
     return root.joinpath(*parts)
 

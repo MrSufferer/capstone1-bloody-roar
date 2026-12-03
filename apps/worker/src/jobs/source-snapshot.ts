@@ -29,7 +29,8 @@ export function sourceContext(files: Record<string, string>, description: string
 const clientErrors: Array<[RegExp, string]> = [
   [/Archive contains a link or special file/, "The archive contains a symlink or special file. Upload regular files only."],
   [/Unsafe archive entry/, "The archive has a path outside the project folder. Remove absolute and ../ paths, then upload again."],
-  [/Archive exceeds/, "The archive is too large. Upload at most 200 MB and 20,000 files."],
+  [/Archive exceeds/, "The archive is too large. It must unpack to at most 200 MB and 20,000 files."],
+  [/Archive has duplicate entries/, "The archive lists the same file more than once. Create the archive again."],
   [/^Source checksum mismatch$/, "The uploaded file did not match its checksum. Upload it again."],
   [/^(?:Unsupported project: need vitest or pytest|Invalid GitHub URL|Invalid source ref|Source ref not found|Source upload not found)$/, ""],
 ];
