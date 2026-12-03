@@ -90,6 +90,7 @@ export function staticCheck(test: GeneratedTest, framework: TestgenFramework, fi
   const errors: string[] = [];
   const python = framework === "PYTEST";
   if (!validTestPath(testFilePath) || testFilePath.endsWith(".py") !== python) errors.push("Invalid test file path");
+  else if (python && !/^__bloodyroar__\/test_\w+\.py$/.test(testFilePath)) errors.push("Invalid test file path: pytest files must be named __bloodyroar__/test_<name>.py using only letters, digits and underscores");
   if (!testCode.includes("[TC:{{ID}}]") || testCode.split("__BR_EXPECT__").length !== 2) errors.push("Expected a test marker and exactly one __BR_EXPECT__");
   const assertions = testCode.match(python ? /\bassert\s/g : /\bexpect\s*\(/g)?.length;
   if (assertions !== 1 || (python ? !/\bassert\s+[^\r\n]+==\s*__BR_EXPECT__\b/.test(testCode) : !/\bexpect\s*\([\s\S]+\)\s*\.toEqual\s*\(\s*__BR_EXPECT__\s*\)/.test(testCode))) {

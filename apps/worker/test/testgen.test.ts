@@ -86,3 +86,11 @@ test("takes the value pytest substituted into the assertion, not the source expr
   expect(receivedFromMessage(">       assert adjust(7) == 9\nE       assert 8 == 9\nE        +  where 8 = adjust(7)")).toBe("8");
   expect(receivedFromMessage("E       AssertionError: assert 'a' == 'b'")).toBe("'a'");
 });
+
+test("rejects pytest file names that are not importable module names", () => {
+  const python = { ...row, testFilePath: "__bloodyroar__/test_fee.py", testCode: '@pytest.mark.parametrize("x", [1], ids=["[TC:{{ID}}]"])\ndef test_fee(x):\n    assert fee(100) == __BR_EXPECT__\n' };
+  const pathErrors = (testFilePath: string) => staticCheck({ ...python, testFilePath }, "PYTEST", fileTree).filter((error) => error.includes("file path") || error.includes("module name"));
+  expect(pathErrors("__bloodyroar__/test_fee.py")).toEqual([]);
+  expect(pathErrors("__bloodyroar__/test_rrule_count.test.py")).toEqual(["Invalid test file path: pytest files must be named __bloodyroar__/test_<name>.py using only letters, digits and underscores"]);
+  expect(pathErrors("__bloodyroar__/test-fee.py")).toHaveLength(1);
+});
