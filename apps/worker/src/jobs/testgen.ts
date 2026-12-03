@@ -247,7 +247,8 @@ export async function runTestGeneration({ db, config, now, log }: JobContext, co
       await db.testGenRun.updateMany({ where: live, data: { status: "CANCELLED", ...budget, candidates: Prisma.DbNull, finishedAt: now() } });
       return;
     }
-    terminalError = error instanceof BudgetExceeded ? "BUDGET" : mask(error instanceof Error ? error.message : String(error)).slice(0, 500);
+    if (!(error instanceof BudgetExceeded)) log.warn({ runId: run.id, error: mask(error instanceof Error ? error.message : String(error)).slice(0, 4000) }, "Test generation failed");
+    terminalError = error instanceof BudgetExceeded ? "BUDGET" : "GENERATION_FAILED";
     if (terminalError !== "BUDGET") verified.clear();
   }
 
@@ -300,9 +301,10 @@ export async function runTestGeneration({ db, config, now, log }: JobContext, co
       }).catch(() => log.warn({ runId: run.id }, "Could not notify the test generation owner"));
     }
   } catch (error) {
+    if (!(error instanceof Cancelled)) log.warn({ runId: run.id, error: mask(String(error)).slice(0, 4000) }, "Test generation failed");
     await db.testGenRun.updateMany({ where: live, data: {
       ...budget, status: error instanceof Cancelled ? "CANCELLED" : "FAILED",
-      error: error instanceof Cancelled ? null : mask(String(error)).slice(0, 500), candidates: Prisma.DbNull, finishedAt: now(),
+      error: error instanceof Cancelled ? null : "GENERATION_FAILED", candidates: Prisma.DbNull, finishedAt: now(),
     } });
   }
 }

@@ -181,3 +181,18 @@ test.skipIf(!process.env.TEST_DATABASE_URL || !process.env.DOCKER_TESTS)("never 
     await fixture.cleanup();
   }
 }, 300_000);
+
+test.skipIf(!process.env.TEST_DATABASE_URL)("stores a short error code when generation fails and keeps the detail in the worker log", async () => {
+  const fixture = await testgenFixture();
+  const warnings: unknown[] = [];
+  const ctx = { ...fixture.ctx, log: { warn: (...args: unknown[]) => warnings.push(args) } } as typeof fixture.ctx;
+  try {
+    await runTestGeneration(ctx, async () => { throw new Error("connect ECONNREFUSED /srv/worker/private.sock"); });
+    const result = await prisma.testGenRun.findUniqueOrThrow({ where: { id: fixture.run.id } });
+    expect(result).toMatchObject({ status: "FAILED", error: "GENERATION_FAILED" });
+    expect(JSON.stringify(result)).not.toContain("/srv/worker");
+    expect(JSON.stringify(warnings)).toContain("/srv/worker/private.sock");
+  } finally {
+    await fixture.cleanup();
+  }
+});
