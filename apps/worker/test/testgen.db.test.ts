@@ -85,7 +85,7 @@ for (const [mode, literals] of [["rejects", ["2.5", '"2.5"']], ["accepts", ['" 2
       const cases = await prisma.testCase.findMany({ where: { issueId: fixture.issue.id } });
       if (mode === "rejects") {
         expect(result).toMatchObject({ status: "FAILED", sandboxRuns: 0 });
-        expect(result.examples).toEqual([{ id: "EX-1", reason: "STATIC", status: "dropped" }]);
+        expect(result.examples).toEqual([{ id: "EX-1", reason: "STATIC", status: "dropped", detail: "Test literals do not match the example" }]);
         expect(bodies[1]).toContain("Test literals do not match the example");
         expect(cases).toHaveLength(0);
       } else {
@@ -147,7 +147,7 @@ test.skipIf(!process.env.TEST_DATABASE_URL)("names an unsupported brief value as
       Response.json({ choices: [{ message: { content: fixtureCompletion("2", "../src/fee", "{a: 2.5}") } }], usage: { prompt_tokens: 44, completion_tokens: 32 } }) }));
     const result = await prisma.testGenRun.findUniqueOrThrow({ where: { id: fixture.run.id } });
     expect(result).toMatchObject({ status: "FAILED", error: "NO_VERIFIED_TESTS", sandboxRuns: 0 });
-    expect(result.examples).toEqual([{ id: "EX-1", status: "dropped", reason: "STATIC_LITERAL" }]);
+    expect(result.examples).toEqual([{ id: "EX-1", status: "dropped", reason: "STATIC_LITERAL", detail: "Comparison values must be single source-code literals" }]);
   } finally {
     if (key === undefined) delete process.env.DEEPSEEK_API_KEY;
     else process.env.DEEPSEEK_API_KEY = key;
@@ -168,7 +168,8 @@ test.skipIf(!process.env.TEST_DATABASE_URL || !process.env.DOCKER_TESTS)("never 
     const result = await prisma.testGenRun.findUniqueOrThrow({ where: { id: fixture.run.id } });
     expect(result.sandboxRuns).toBeGreaterThan(0);
     expect(result).toMatchObject({ status: "FAILED", error: "NO_VERIFIED_TESTS" });
-    expect(result.examples).toEqual([{ id: "EX-1", status: "dropped", reason: "FIN_PASSED" }]);
+    expect(result.examples).toEqual([{ id: "EX-1", status: "dropped", reason: "FIN_PASSED", detail: expect.any(String) }]);
+    expect((result.examples as Array<{ detail: string }>)[0]!.detail.length).toBeLessThanOrEqual(300);
     expect(await prisma.testCase.count({ where: { issueId: fixture.issue.id } })).toBe(0);
   } finally {
     if (key === undefined) delete process.env.DEEPSEEK_API_KEY;

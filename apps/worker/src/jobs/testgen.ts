@@ -18,7 +18,7 @@ class BudgetExceeded extends Error {}
 
 type Failure = { exampleId: string; kind: string; log: string };
 type NeedsInfo = { exampleId: string; received: string; clientActual: string };
-type Progress = { id: string; status: "checking" | "verified" | "needs_info" | "dropped"; reason?: string };
+type Progress = { id: string; status: "checking" | "verified" | "needs_info" | "dropped"; reason?: string; detail?: string };
 
 const mask = (text: string) => scanAndMask(text).content;
 
@@ -222,7 +222,11 @@ export async function runTestGeneration({ db, config, now, log }: JobContext, co
         failures = await verify(repaired, failures.map(({ exampleId }) => exampleId));
       }
     }
-    for (const { exampleId: id, kind } of failures) examples.set(id, { id, status: "dropped", reason: kind });
+    for (const { exampleId: id, kind, log: failureLog } of failures) {
+      const lines = failureLog.split("\n").map((line) => line.trim()).filter(Boolean);
+      const detail = (lines.find((line) => /\b\w*(?:Error|Exception)\b/.test(line)) ?? lines[0])?.slice(0, 300);
+      examples.set(id, { id, status: "dropped", reason: kind, ...(detail && { detail }) });
+    }
 
     if (verified.size) {
       await save({ stage: "RERUNNING" });

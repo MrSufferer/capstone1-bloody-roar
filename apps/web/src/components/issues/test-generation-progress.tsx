@@ -14,7 +14,7 @@ export type TestGenRun = {
   error: string | null;
 };
 
-type ExampleProgress = { id: string; status: "checking" | "verified" | "needs_info" | "dropped"; reason?: string };
+type ExampleProgress = { id: string; status: "checking" | "verified" | "needs_info" | "dropped"; reason?: string; detail?: string };
 type NeedsInfo = { exampleId: string; received: string; clientActual: string };
 
 const stageNames = ["GENERATING", "RUNNING_BASE", "REPAIRING", "RERUNNING"];
@@ -82,7 +82,7 @@ export function TestGenerationProgress({ run, brief, busy, canGenerate, onCancel
       <Button type="button" variant="outline" size="sm" onClick={editBrief}>Edit brief</Button>
     </>}
     {run.status === "DONE" && dropped.length > 0 && <ul className="space-y-1">
-      {dropped.map(({ id, reason }) => <li key={id} className="break-words">No verified test for {id}: {reason}. Add a clearer example or write the test by hand.</li>)}
+      {dropped.map(({ id, reason, detail }) => <li key={id} className="break-words">No verified test for {id}: {reason}. Add a clearer example or write the test by hand.{detail && <span className="block text-xs text-[var(--ink-3)]">{detail}</span>}</li>)}
     </ul>}
     {run.status === "FAILED" && <>
       <p role="alert" className="text-[var(--bad)]">{run.error === "NO_VERIFIED_TESTS" && dropped.some(({ reason }) => reason === "STATIC_LITERAL")
