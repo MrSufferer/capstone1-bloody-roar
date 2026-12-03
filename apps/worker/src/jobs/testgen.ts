@@ -194,6 +194,7 @@ export async function runTestGeneration({ db, config, now, log }: JobContext, co
     try {
       output = parseOutput(response);
     } catch (error) {
+      log.warn({ runId: run.id, response: mask(response).slice(0, 4000) }, "Test generation reply was not valid JSON");
       history.push({ role: "assistant", content: mask(response) }, {
         role: "user", content: mask(`Your json did not match the schema: ${String(error).slice(0, 1000)}. Return the full json again.`),
       });
@@ -213,6 +214,7 @@ export async function runTestGeneration({ db, config, now, log }: JobContext, co
         try {
           repaired = parseOutput(response);
         } catch {
+          log.warn({ runId: run.id, response: mask(response).slice(0, 4000) }, "Test generation reply was not valid JSON");
           for (const { exampleId: id } of failures) examples.set(id, { id, status: "dropped", reason: "INVALID_JSON" });
           failures = [];
           break;

@@ -111,9 +111,11 @@ test.skipIf(!process.env.TEST_DATABASE_URL || !process.env.DOCKER_TESTS)("accept
   first.cases.push({ ...second.cases[0], exampleId: "EX-2", testFilePath: "__bloodyroar__/fee_two.test.ts" });
   const replies = [
     "```json\n" + JSON.stringify(first).replaceAll("[TC:{{ID}}]", "\\[TC:{{ID}}\\]").replace("fee(100)\\\"", "fee(100) \\d\\\"") + "\n```",
-    '{"cases": [ not json',
+    '{"cases": [ not json from leak@example.com',
   ];
   let call = 0;
+  const warnings: unknown[][] = [];
+  fixture.ctx.log = { warn: (...args: unknown[]) => warnings.push(args) } as unknown as typeof fixture.ctx.log;
   try {
     await runTestGeneration(fixture.ctx, (input, deps) => completeAI(input, { ...deps, fetcher: async () =>
       Response.json({ choices: [{ message: { content: replies[Math.min(call++, replies.length - 1)] } }], usage: { prompt_tokens: 44, completion_tokens: 32 } }) }));
@@ -125,6 +127,8 @@ test.skipIf(!process.env.TEST_DATABASE_URL || !process.env.DOCKER_TESTS)("accept
     expect(cases).toHaveLength(1);
     expect(cases[0]).toMatchObject({ criterionRef: "EX-1", validation: { rerun: "stable" } });
     expect(cases[0]?.testCode).toContain(`[TC:${cases[0]?.id}]`);
+    expect(warnings).toEqual([[{ runId: fixture.run.id, response: expect.stringContaining("not json from") }, "Test generation reply was not valid JSON"]]);
+    expect(JSON.stringify(warnings)).not.toContain("leak@example.com");
   } finally {
     if (key === undefined) delete process.env.DEEPSEEK_API_KEY;
     else process.env.DEEPSEEK_API_KEY = key;
