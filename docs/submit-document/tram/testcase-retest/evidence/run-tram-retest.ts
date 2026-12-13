@@ -1,11 +1,12 @@
-import "./check-env";
+import "../../../../../tests/e2e/check-env";
 import { closeSync, openSync } from "node:fs";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
+import { fileURLToPath } from "node:url";
 import { assertTestDatabase } from "@bloody-roar/database/test-guard";
-import { rpc } from "./harness/chain";
-import { stopProcess } from "./harness/process";
-import { waitFor } from "./harness/waitFor";
+import { rpc } from "../../../../../tests/e2e/harness/chain";
+import { stopProcess } from "../../../../../tests/e2e/harness/process";
+import { waitFor } from "../../../../../tests/e2e/harness/waitFor";
 
 const rpcPort = Number(process.env.E2E_RPC_PORT ?? "18545");
 process.env.RPC_URL = `http://127.0.0.1:${rpcPort}`;
@@ -81,7 +82,7 @@ try {
   await waitHealthy("http://localhost:4012/api/health", web, 300_000);
   const conflict = Bun.spawnSync(["bun", "run", "tests/e2e/run-local.ts"], { env: { ...process.env, E2E_RPC_PORT: "18546" }, stdout: "pipe", stderr: "pipe" });
   await Bun.write(`${runDir}/probe-port-conflict.log`, new Blob([conflict.stdout, conflict.stderr, `\nexit=${conflict.exitCode}\n`]));
-  const ui = Bun.spawn(["bun", "test", "--timeout", "900000", "./ui-e2e/tram-retest.test.ts"], { cwd: "apps/web", env: { ...env, NODE_ENV: "test" }, stdout: "inherit", stderr: "inherit" });
+  const ui = Bun.spawn(["bun", "test", "--timeout", "900000", fileURLToPath(new URL("./tram-retest.test.ts", import.meta.url))], { cwd: "apps/web", env: { ...env, NODE_ENV: "test" }, stdout: "inherit", stderr: "inherit" });
   const code = await ui.exited;
   summary = code === 0 ? "Tram retest passed" : "Tram retest had failures";
   if (code !== 0) process.exitCode = 1;

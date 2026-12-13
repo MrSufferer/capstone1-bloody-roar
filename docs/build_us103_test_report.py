@@ -47,7 +47,7 @@ SCENARIOS = [
     ("T28", "Dispute", "Developer submits counter-evidence", "Both sides' evidence visible", ["E15", "E25"], None),
     ("T29", "Dispute", "Admin opens /admin, Disputes", "The dispute is in the queue", ["E21", "E25"], None),
     ("T30", "Messages", "Client and developer chat in /messages", "Messages arrive in real time", ["E18", "E19", "E34"], None),
-    ("T31", "Messages", "Send an image (< 5 MB) and a file (< 50 MB); try a larger one", "Allowed within limits; clear refusal above", ["vitest:upload-two-step", "vitest:upload-access"], "Size limits in the chat window"),
+    ("T31", "Messages", "Send an image (< 5 MB) and a file (< 10 MB); try a larger one", "Allowed within limits; clear refusal above", ["vitest:upload-two-step", "vitest:upload-access"], "Size limits in the chat window"),
     ("T32", "Messages", "Send a private key or phone number", "Masked before delivery", ["E18", "vitest:chat-messages"], None),
     ("T33", "Notifications", "Bell on the navbar", "Unread badge; click marks as read", ["E20", "vitest:notifications-menu"], None),
     ("T34", "Dashboard", "Client opens /dashboard", "Posted bounties, escrow status, totals", ["vitest:dashboard-view", "vitest:analytics-projection"], None),

@@ -1,6 +1,6 @@
 # Tram's work index (Nguyen Thi Bao Tram)
 
-Updated 12-Dec-2026. One row per piece of work, with its Jira story, its code and its document on Drive.
+Updated 14-Dec-2026. One row per piece of work, with its Jira story, its code and its document on Drive.
 Jira: `https://trongkhoidev.atlassian.net/browse/<key>`. Drive folder: "Bloody-Roar C1SE.25 – Submit Documents".
 
 ## Code
@@ -28,7 +28,7 @@ Not started, with the reason:
 
 | Deliverable | File in this folder | Drive |
 | --- | --- | --- |
-| #12 Reflection v3.3 | `12. C1SE25_Reflection_BloodyRoar_ver3.3.docx` / `.pdf` | [docx](https://drive.google.com/file/d/1lm21r8Jeuleo8387Mhy3KpsKmT7F26wX/view), [pdf](https://drive.google.com/file/d/1MIZd-O5oFcsALlZwDSChUhkmjCL00Ywa/view) |
+| #12 Reflection v3.3 | On Drive only; the newest copy in this folder is v3.1, `12. C1SE25_Reflection_BloodyRoar_ver3.1.docx` / `.pdf` | [docx](https://drive.google.com/file/d/1lm21r8Jeuleo8387Mhy3KpsKmT7F26wX/view), [pdf](https://drive.google.com/file/d/1MIZd-O5oFcsALlZwDSChUhkmjCL00Ywa/view) |
 | #12 360 Peer Evaluation form (blank) | `12. C1SE25_360PeerEvaluationForm_BloodyRoar_ver1.0.docx` / `.pdf` | [docx](https://drive.google.com/file/d/1COZT63gDXtPzWqBDStAzNtSM_dYrQJzt/view) |
 | #15 Revised Documents v1.4 | `15. C1SE25_RevisedDocuments_BloodyRoar_ver1.4.docx` / `.pdf` | [docx](https://drive.google.com/file/d/1qMvp-jJqTkkuhLQJ6M5-AZ_h618N6Sdi/view), [pdf](https://drive.google.com/file/d/13K7GWSp4Xu4_No1fNtxfa7vSKrAwacGC/view) |
 | #15 Defense Slides v1.2 | `15. C1SE25_DefenseSlides_BloodyRoar_ver1.2.pptx` / `.pdf` | [pptx](https://drive.google.com/file/d/1hilTvCdUt8CnrwkWULlM63PWt5kuFPYS/view), [pdf](https://drive.google.com/file/d/1mSkwo4xxMAXvTiGcJXgDXAZZNszOxcE6/view) |
@@ -36,3 +36,5 @@ Not started, with the reason:
 | Retest of Tram's QA cases (Sprint 1-3) on e381f27: 33 Pass, 1 Not Run (WE-004, US-85) | `testcase-retest/` | [folder](https://drive.google.com/drive/folders/1p1u8vhF_a4zsMPDSF8jZaItlFoDg9u-M) |
 
 The filled 360 evaluation is kept on Drive only, not in this repository.
+
+To rerun the retest, from the repository root with Postgres on a `_test` database: `TEST_DATABASE_URL=... bun run docs/submit-document/tram/testcase-retest/evidence/run-tram-retest.ts`. It starts the harness (Hardhat, worker, web on 4012, AI mock on 4019) and runs `tram-retest.test.ts` from the same folder.
