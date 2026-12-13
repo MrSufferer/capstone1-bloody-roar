@@ -61,9 +61,17 @@ describe("attachment download rules by purpose", () => {
     for (const who of Object.keys(people) as Who[]) expect(await download(who)).toBe(200);
   });
 
-  it("lets everyone, guests included, download credential evidence", async () => {
-    state.attachment = attachment("CREDENTIAL", {});
+  it("lets everyone download evidence of a public credential, and only the uploader and admins otherwise", async () => {
+    state.attachment = { ...attachment("CREDENTIAL", {}), credential: { evidencePublic: true } };
     for (const who of Object.keys(people) as Who[]) expect(await download(who)).toBe(200);
+
+    for (const credential of [null, { evidencePublic: false }]) {
+      state.attachment = { ...attachment("CREDENTIAL", {}), credential };
+      expect(await download("guest")).toBe(401);
+      expect(await download("outsider")).toBe(403);
+      expect(await download("client")).toBe(200);
+      expect(await download("admin")).toBe(200);
+    }
   });
 
   it("shows issue images to everyone while the task is visible, and to participants and admins once hidden", async () => {

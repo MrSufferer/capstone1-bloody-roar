@@ -152,8 +152,11 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("self-reported credentials", () 
     const rejected = await prisma.credential.create({ data: { ...data, status: "REJECTED" } });
     const revoked = await prisma.credential.create({ data: { ...data, status: "REVOKED" } });
     const privateProfile = profile.replace("credentials {", "credentials(includeUnverified: true) {");
+    expect((await as(owner, privateProfile, { id: owner.id })).data?.user).toMatchObject({
+      credentials: expect.arrayContaining([expect.objectContaining({ id: verified.id, evidenceUrl: "https://example.com/old" })]),
+    });
     expect((await as(null, privateProfile, { id: owner.id })).data?.user).toMatchObject({
-      profileScore: 0.1, credentials: [{ id: verified.id, status: "VERIFIED", evidenceUrl: "https://example.com/old" }],
+      profileScore: 0.1, credentials: [{ id: verified.id, status: "VERIFIED", evidenceUrl: null }],
     });
     expect((await as(owner, privateProfile, { id: owner.id })).data?.user).toHaveProperty("credentials.length", 3);
     const edit = (id: string, url: string) => as(owner, update, { id, title: data.title, url });

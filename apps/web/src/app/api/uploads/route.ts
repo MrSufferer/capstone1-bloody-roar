@@ -188,15 +188,16 @@ export async function PUT(request: Request) {
 
 // Who may download an attachment, by purpose (P1-30b). Guests can only see avatars and public issue images.
 async function canDownload(
-  attachment: { purpose: AttachmentPurpose | null; issueId: string | null; uploaderId: string },
+  attachment: { purpose: AttachmentPurpose | null; issueId: string | null; uploaderId: string; credential?: { evidencePublic: boolean } | null },
   issue: { id: string; clientId: string; developerId: string | null; status: string; hiddenAt: Date | null } | null,
   user: { id: string; role: string } | null,
 ): Promise<boolean> {
   switch (attachment.purpose) {
     case "AVATAR":
     case "COMMENT_IMAGE":
-    case "CREDENTIAL":
       return true;
+    case "CREDENTIAL":
+      return Boolean(attachment.credential?.evidencePublic || (user && (user.id === attachment.uploaderId || user.role === "ADMIN")));
     case "ISSUE_IMAGE":
       if (!attachment.issueId) return Boolean(user && user.id === attachment.uploaderId);
       if (!issue) return false;
@@ -230,6 +231,7 @@ export async function GET(request: Request) {
     where: { fileUrl: { endsWith: storedPath } },
     orderBy: { messageId: { sort: "asc", nulls: "last" } },
     include: {
+      credential: { select: { evidencePublic: true } },
       issue: { select: ISSUE_SELECT },
       conversation: { include: { issue: true, application: true, participants: true } },
       message: { select: { issue: { select: ISSUE_SELECT }, conversation: { include: { issue: true, application: true, participants: true } } } },

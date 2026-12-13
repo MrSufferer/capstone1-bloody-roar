@@ -22,6 +22,9 @@ const EvidenceFile = builder.objectRef<Attachment>("CredentialEvidenceFile").imp
   }),
 });
 
+const evidenceVisible = (credential: Credential, ctx: GraphQLContext) =>
+  credential.evidencePublic || ctx.user?.id === credential.developerId;
+
 export const CredentialRef = builder.objectRef<Credential>("Credential").implement({
   fields: (t) => ({
     id: t.exposeID("id"),
@@ -29,12 +32,16 @@ export const CredentialRef = builder.objectRef<Credential>("Credential").impleme
     status: t.field({ type: Status, resolve: (credential) => credential.status }),
     title: t.exposeString("title"),
     issuer: t.exposeString("issuer"),
-    evidenceUrl: t.exposeString("evidenceUrl", { nullable: true }),
+    evidenceUrl: t.string({
+      nullable: true,
+      resolve: (credential, _args, ctx) => evidenceVisible(credential, ctx) ? credential.evidenceUrl : null,
+    }),
     evidenceFile: t.field({
       type: EvidenceFile,
       nullable: true,
-      resolve: (credential, _args, ctx) =>
-        credential.attachmentId ? ctx.db.attachment.findUnique({ where: { id: credential.attachmentId } }) : null,
+      resolve: (credential, _args, ctx) => credential.attachmentId && evidenceVisible(credential, ctx)
+        ? ctx.db.attachment.findUnique({ where: { id: credential.attachmentId } })
+        : null,
     }),
   }),
 });
@@ -90,7 +97,7 @@ async function credentialData(
       throw gqlError("Upload the evidence file again", "BAD_USER_INPUT");
     }
   }
-  return { ...input, evidenceUrl: url?.href ?? null, attachmentId, kind: args.kind };
+  return { ...input, evidenceUrl: url?.href ?? null, attachmentId, kind: args.kind, evidencePublic: true };
 }
 
 function credentialWriteError(error: unknown): never {

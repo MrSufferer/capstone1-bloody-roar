@@ -706,6 +706,7 @@ model Credential {
   evidenceUrl  String?
   attachmentId String?          @unique
   attachment   Attachment?      @relation(fields: [attachmentId], references: [id], onDelete: SetNull)
+  evidencePublic Boolean        @default(false)
   status       CredentialStatus @default(SELF_REPORTED)
   reviewedById String?
   reviewedAt   DateTime?
