@@ -1,6 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { schema } from "../graphql/schema";
 import { client } from "./helpers/users";
+import { randomUUID } from "node:crypto";
+import { prisma } from "@bloody-roar/database";
+import { assertTestDatabase } from "@bloody-roar/database/test-guard";
+import { releasedSourceSecurity } from "./helpers/source-security";
 
 const { completeAI, queueBaseCheck } = vi.hoisted(() => ({ completeAI: vi.fn(), queueBaseCheck: vi.fn() }));
 vi.mock("../ai/model-router", async () => ({
@@ -23,6 +27,36 @@ const draft = (title: string) => ({
   isEdgeCase: false,
 });
 
+describe.skipIf(!process.env.TEST_DATABASE_URL)("generateTestCases concurrent changes", () => {
+  afterAll(() => prisma.$disconnect());
+  it.each(["terms", "ready"])("preserves earlier drafts when %s changes during AI generation", async (change) => {
+    assertTestDatabase(process.env.TEST_DATABASE_URL);
+    completeAI.mockReset();
+    const wallet = randomUUID();
+    const owner = await prisma.user.create({ data: { walletAddress: wallet, role: "CLIENT" } });
+    const token = await prisma.token.create({ data: { name: "Concurrent drafts", symbol: "CD", address: wallet, decimals: 6, chainId: 31337 } });
+    const issue = await prisma.issue.create({ data: { title: "Concurrent AI drafts", description: "Keep existing checkout tests", category: "BUG_FIX", clientId: owner.id, tokenId: token.id, bountyAmount: 1 } });
+    try {
+      await prisma.sourceSnapshot.create({ data: { issueId: issue.id, status: "PENDING" } });
+      await prisma.testCase.create({ data: { ...draft("Existing draft"), priority: "NORMAL", issueId: issue.id, source: "AI", isApproved: false } });
+      const before = await prisma.testCase.findMany({ where: { issueId: issue.id } });
+      completeAI.mockImplementationOnce(async () => {
+        if (change === "terms") await prisma.issue.update({ where: { id: issue.id }, data: { termsVersion: { increment: 1 } } });
+        else await prisma.sourceSnapshot.update({ where: { issueId: issue.id }, data: { ...releasedSourceSecurity, status: "READY", framework: "VITEST" } });
+        return { text: JSON.stringify({ testCases: [draft("New draft one"), draft("New draft two"), draft("New draft three")] }) };
+      });
+      const resolve = schema.getMutationType()!.getFields().generateTestCases!.resolve!;
+      await expect(resolve({}, { issueId: issue.id }, { db: prisma, user: owner } as never, {} as never)).rejects.toMatchObject({ extensions: { code: change === "terms" ? "CONFLICT" : "BUG_BRIEF_REQUIRED" } });
+      expect(await prisma.testCase.findMany({ where: { issueId: issue.id } })).toEqual(before);
+    } finally {
+      await prisma.issue.delete({ where: { id: issue.id } });
+      await prisma.token.delete({ where: { id: token.id } });
+      await prisma.user.delete({ where: { id: owner.id } });
+      completeAI.mockReset();
+    }
+  });
+});
+
 // Calls a mutation resolver directly; the GraphQL engine instance differs between test and schema modules.
 function callGenerate(db: unknown) {
   const field = schema.getMutationType()?.getFields().generateTestCases;
@@ -31,15 +65,21 @@ function callGenerate(db: unknown) {
 }
 
 describe("generateTestCases context (AI-10)", () => {
-  it("sends the task's GitHub repository to the model and stores the drafts unapproved", async () => {
+  it.each([false, true])("requires all acceptance criteria before saving drafts, complete: %s", async (complete) => {
+    completeAI.mockClear();
     completeAI.mockResolvedValueOnce({
-      text: JSON.stringify({ testCases: [draft("Expired card"), draft("Cart kept"), draft("Retry allowed")] }),
+      text: JSON.stringify({ testCases: [
+        { ...draft("Expired card"), description: complete ? "AC 1, AC 2: Decline the card and keep the cart." : "AC 1: Decline the expired card." },
+        { ...draft("Retry allowed"), description: "AC 3: Allow another payment attempt." },
+        { ...draft("Retry declined"), description: "ac3: Decline another expired card." },
+      ] }),
     });
     const created: Array<Record<string, unknown>> = [];
     const tx = {
       $queryRaw: vi.fn().mockResolvedValue([]),
-      issue: { findUnique: vi.fn().mockResolvedValue({ clientId: client.id, status: "OPEN" }) },
+      issue: { findUnique: vi.fn().mockResolvedValue({ clientId: client.id, status: "OPEN" }), findUniqueOrThrow: vi.fn().mockResolvedValue({ termsVersion: 1 }) },
       fundingReservation: { findFirst: vi.fn().mockResolvedValue(null) },
+      sourceSnapshot: { findUnique: vi.fn().mockResolvedValue(null) },
       testCase: {
         deleteMany: vi.fn((_args: unknown) => Promise.resolve({ count: 0 })),
         createMany: vi.fn((args: { data: Array<Record<string, unknown>> }) => {
@@ -55,10 +95,11 @@ describe("generateTestCases context (AI-10)", () => {
         findUnique: vi.fn((_args: unknown) =>
           Promise.resolve({
             id: "issue-1",
+            termsVersion: 1,
             clientId: "client-1",
             status: "OPEN",
             title: "Checkout",
-            description: "Card payments for the checkout flow.\n\n## Acceptance criteria\n- Decline an expired card.\n- Keep the cart after a failed payment.",
+            description: "Card payments for the checkout flow.\n\n## Acceptance criteria\n- Decline an expired card.\n- Keep the cart after a failed payment.\n- Allow another payment attempt.",
             category: "FEATURE",
             requiredSkills: ["TypeScript"],
             githubRepo: repo,
@@ -68,11 +109,17 @@ describe("generateTestCases context (AI-10)", () => {
       $transaction: vi.fn((run: (client: typeof tx) => unknown) => run(tx)),
     };
 
+    if (!complete) {
+      await expect(callGenerate(db)).rejects.toMatchObject({ extensions: { code: "AI_INVALID_RESPONSE" }, message: "The AI skipped acceptance criteria 2. Try again." });
+      expect(tx.testCase.deleteMany).not.toHaveBeenCalled();
+      expect(created).toEqual([]);
+      return;
+    }
     await callGenerate(db);
 
     const userMessage = completeAI.mock.calls[0]?.[0].messages[1].content as string;
     expect(userMessage).toContain(repo);
-    expect(JSON.parse(userMessage).acceptanceCriteria).toEqual(["Decline an expired card.", "Keep the cart after a failed payment."]);
+    expect(JSON.parse(userMessage).acceptanceCriteria).toEqual(["Decline an expired card.", "Keep the cart after a failed payment.", "Allow another payment attempt."]);
     expect(created).toHaveLength(3);
     expect(created.every((row) => row.source === "AI" && row.isApproved === false)).toBe(true);
   });
@@ -88,7 +135,7 @@ describe("generateTestCases context (AI-10)", () => {
     const source = { status: "READY", securityStatus: "PASSED", contentHash: "b".repeat(64), securityReport: { version: "a".repeat(64), contentHash: "b".repeat(64), complete: true, findings: [], engines: { gitleaks: "fixture", clamav: "fixture" }, issues: [], scanMs: 1 }, framework, context: "src/feature.ts\n\n--- src/feature.ts ---\nexport const marker = 'source-only';", sha256: "hash" };
     const tx = {
       $queryRaw: vi.fn().mockResolvedValue([]),
-      issue: { findUnique: vi.fn().mockResolvedValue({ clientId: client.id, status: "OPEN" }) },
+      issue: { findUnique: vi.fn().mockResolvedValue({ clientId: client.id, status: "OPEN" }), findUniqueOrThrow: vi.fn().mockResolvedValue({ termsVersion: 1 }) },
       fundingReservation: { findFirst: vi.fn().mockResolvedValue(null) },
       sourceSnapshot: { findUnique: vi.fn().mockResolvedValue(source) },
       testCase: {
@@ -100,7 +147,7 @@ describe("generateTestCases context (AI-10)", () => {
       },
     };
     const db = {
-      issue: { findUnique: async () => ({ id: "issue-1", clientId: client.id, status: "OPEN", title: "Add feature", description: "Add a useful feature to checkout.", category, requiredSkills: [], githubRepo: null }) },
+      issue: { findUnique: async () => ({ id: "issue-1", termsVersion: 1, clientId: client.id, status: "OPEN", title: "Add feature", description: "Add a useful feature to checkout.", category, requiredSkills: [], githubRepo: null }) },
       sourceSnapshot: { findUnique: async () => source },
       $transaction: (run: (client: typeof tx) => unknown) => run(tx),
     };

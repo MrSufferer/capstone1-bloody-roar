@@ -165,7 +165,7 @@ builder.mutationField("generateTestCases", (t) =>
 
       const issue = await ctx.db.issue.findUnique({
         where: { id: args.issueId },
-        select: { id: true, clientId: true, status: true, title: true, description: true, category: true, requiredSkills: true, githubRepo: true },
+        select: { id: true, clientId: true, status: true, title: true, description: true, category: true, requiredSkills: true, githubRepo: true, termsVersion: true },
       });
       if (!issue) throw gqlError("Task not found", "NOT_FOUND");
       if (issue.clientId !== user.id) throw gqlError("Only the task owner can generate acceptance criteria", "FORBIDDEN");
@@ -196,8 +196,17 @@ builder.mutationField("generateTestCases", (t) =>
         });
         if (completionOutputFailure(completion.finishReason)) throw gqlError("The AI did not finish the acceptance criteria. Try again.", "AI_INVALID_RESPONSE");
         const generated = GeneratedCasesSchema.parse(parseAIJson(completion.text));
+        if (criteria.length) {
+          const covered = new Set(generated.testCases.flatMap(item => [...item.description.matchAll(/\bAC\s*(\d+)\b/gi)].map(match => Number(match[1]))));
+          const missing = criteria.map((_, index) => index + 1).filter(index => !covered.has(index));
+          if (missing.length) throw gqlError(`The AI skipped acceptance criteria ${missing.join(", ")}. Try again.`, "AI_INVALID_RESPONSE");
+        }
         const cases = await ctx.db.$transaction(async (tx) => {
           await lockCriteriaIssue(tx, issue.id, user.id);
+          const current = await tx.issue.findUniqueOrThrow({ where: { id: issue.id }, select: { termsVersion: true } });
+          if (current.termsVersion !== issue.termsVersion) throw gqlError("The bounty changed while the AI was working. Generate again.", "CONFLICT");
+          const source = await tx.sourceSnapshot.findUnique({ where: { issueId: issue.id } });
+          if (issue.category === "BUG_FIX" && source?.framework && sourceReleased(source)) throw gqlError("Save a bug brief and start verified generation for this bounty", "BUG_BRIEF_REQUIRED");
           await tx.testCase.deleteMany({ where: { issueId: issue.id, source: TestCaseSource.AI, isApproved: false } });
           await tx.testCase.createMany({ data: generated.testCases.map((item) => ({ ...item, source: TestCaseSource.AI, issueId: issue.id, isApproved: false })) });
           return tx.testCase.findMany({
