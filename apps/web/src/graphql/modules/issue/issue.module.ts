@@ -801,7 +801,7 @@ builder.mutationField("updateIssue", (t) =>
       if (material) updateData.termsVersion = { increment: 1 };
 
       const update = {
-        where: { id: current.id, clientId: user.id, status: IssueStatus.OPEN },
+        where: { id: current.id, clientId: user.id, status: IssueStatus.OPEN, termsVersion: current.termsVersion, updatedAt: current.updatedAt },
         data: updateData,
       };
       const updated = categoryChanged
@@ -813,8 +813,11 @@ builder.mutationField("updateIssue", (t) =>
             return result;
           })
         : await ctx.db.issue.updateMany(update);
-      if (updated.count !== 1)
+      if (updated.count !== 1) {
+        const latest = await ctx.db.issue.findUnique({ where: { id: current.id }, select: { status: true } });
+        if (latest?.status === IssueStatus.OPEN) throw gqlError("This bounty changed in another tab. Refresh and try again.", "CONFLICT");
         throw gqlError("This bounty was just taken and can no longer be edited", "ISSUE_NOT_EDITABLE");
+      }
       return ctx.db.issue.findUniqueOrThrow({
         where: { id: current.id },
         include: ISSUE_INCLUDE,

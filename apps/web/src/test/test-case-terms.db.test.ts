@@ -88,6 +88,30 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("acceptance criteria terms on th
       await prisma.issue.delete({ where: { id: issue.id } });
     }
   });
+  it.each([true, false])("rejects a stale category edit after a concurrent change, versioned: %s", async (versioned) => {
+    const issue = await prisma.issue.create({ data: { title: "Concurrent categories", description: "Keep the terms from the newer edit", category: "FEATURE", clientId: client.id, tokenId, bountyAmount: "100" } });
+    try {
+      const criterion = await prisma.testCase.create({ data: { issueId: issue.id, title: "Approved criterion", description: "A meaningful test case", given: "given input", when: "when action", then: "then result", isApproved: true } });
+      let changed = false;
+      const db = prisma.$extends({ query: { issue: { async findUnique({ args, query }) {
+        const stale = await query(args);
+        if (!changed && args.where.id === issue.id) {
+          changed = true;
+          await prisma.$transaction(async tx => {
+            await tx.issue.update({ where: { id: issue.id }, data: { category: "BUG_FIX", updatedAt: new Date(issue.updatedAt.getTime() + 1000), ...(versioned ? { termsVersion: { increment: 1 } } : {}) } });
+            await tx.testCase.updateMany({ where: { issueId: issue.id }, data: { isApproved: false } });
+          });
+        }
+        return stale;
+      } } } });
+      const result = await execute(UPDATE_ISSUE, { user: client, db }, { input: { id: issue.id, category: "FEATURE" } });
+      expect(result.errors?.[0]?.extensions?.code).toBe("CONFLICT");
+      expect(await prisma.issue.findUniqueOrThrow({ where: { id: issue.id } })).toMatchObject({ category: "BUG_FIX", termsVersion: issue.termsVersion + Number(versioned) });
+      expect((await prisma.testCase.findUniqueOrThrow({ where: { id: criterion.id } })).isApproved).toBe(false);
+    } finally {
+      await prisma.issue.delete({ where: { id: issue.id } });
+    }
+  });
 });
 
 const SAVE = `mutation($id: String!, $brief: String!) {
