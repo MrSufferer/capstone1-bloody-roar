@@ -121,6 +121,16 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("Source inventory on the test da
       await prisma.issue.deleteMany({ where: { id: fresh } });
     }
   });
+  it.each(["COMPLETED", "CANCELLED"] as const)("rejects pinned source retries for %s bounties", async (status) => {
+    const issue = await prisma.issue.create({ data: { title: "Closed source", description: "Pinned recovery", category: "BUG_FIX", status, clientId: owner.id, tokenId, bountyAmount: 1 } });
+    const source = await prisma.sourceSnapshot.create({ data: { issueId: issue.id, status: "FAILED", securityStatus: "INCOMPLETE", errorCode: "SECURITY_INCOMPLETE", storagePath: "/tmp/pinned.tar.gz", sha256: "c".repeat(64) } });
+    const retry = `mutation($issueId:String!,$id:String!,$attempt:Int!){ retryIssueSource(issueId:$issueId,id:$id,attempt:$attempt){ status } }`;
+    const result = await execute(retry, { user: owner, db: prisma }, { issueId: issue.id, id: source.id, attempt: source.attempt });
+    const saved = await prisma.sourceSnapshot.findUniqueOrThrow({ where: { id: source.id } });
+    await prisma.issue.delete({ where: { id: issue.id } });
+    expect(result.errors?.[0]?.extensions?.code).toBe("ISSUE_NOT_EDITABLE");
+    expect(saved).toEqual(source);
+  });
   it("lets only the owner retry and acknowledge pinned source after assignment while replacements stay locked", async () => {
     const issue = await prisma.issue.create({ data: { title: "Assigned source", description: "Pinned recovery", category: "BUG_FIX", status: "IN_PROGRESS", clientId: owner.id, tokenId, bountyAmount: 1 } });
     const report = { complete: true, version: "a".repeat(64), contentHash: "b".repeat(64), findings: [], engines: {}, issues: [], scanMs: 1 };
