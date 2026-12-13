@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 
 export type Source = { updatedAt?: string | null; fileTree?: { path: string }[] | null; downloadUrl?: string | null; archiveName?: string | null; status: string; framework: string | null; repoUrl: string | null; ref: string | null; commitSha: string | null; error: string | null };
 const SOURCE_FIELDS = "status updatedAt framework repoUrl ref commitSha error downloadUrl archiveName fileTree { path }";
-const QUERY = `query Source($id: ID!) { issueSource(issueId: $id) { ${SOURCE_FIELDS} } }`;
+export const SOURCE_QUERY = `query Source($id: ID!) { issueSource(issueId: $id) { ${SOURCE_FIELDS} } }`;
 export function SourcePanel({ issueId, repository, editable, onSourceChange }: { issueId: string; repository?: string | null; editable: boolean; onSourceChange?: (source: Source | null) => void }) {
   const authStore = useAuthStoreApi();
   const actorId = useAuthStore((s) => s.user?.id) ?? "guest";
@@ -21,7 +21,7 @@ export function SourcePanel({ issueId, repository, editable, onSourceChange }: {
   useEffect(() => { onSourceChange?.(source); }, [onSourceChange, source]);
   useEffect(() => {
     let active = true;
-    const load = () => { void graphqlRequest<{ issueSource: Source | null }>(QUERY, { id: issueId }).then((r) => { if (active && (authStore.getState().user?.id ?? "guest") === actorId) { setSource(r.issueSource); setLoadedFor(actorId); } }).catch((e) => { if (active) setError(e.message); }); };
+    const load = () => { void graphqlRequest<{ issueSource: Source | null }>(SOURCE_QUERY, { id: issueId }).then((r) => { if (active && (authStore.getState().user?.id ?? "guest") === actorId) { setSource(r.issueSource); setLoadedFor(actorId); } }).catch((e) => { if (active) setError(e.message); }); };
     load(); const timer = source?.status === "PENDING" || source?.status === "PROCESSING" ? setInterval(load, 5000) : null; return () => { active = false; if (timer) clearInterval(timer); };
   }, [authStore, issueId, actorId, source?.status]);
   const save = async (file?: File) => {

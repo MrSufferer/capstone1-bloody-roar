@@ -5,13 +5,14 @@ import { GraphQLRequestError } from "@/lib/graphql-client";
 import { useAuthStore } from "@/lib/store/use-auth-store";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-const { request, push } = vi.hoisted(() => ({
+const { request, push, mock } = vi.hoisted(() => ({
+  mock: { source: null as unknown },
   request: vi.fn(async (query: string): Promise<unknown> => {
     if (query.includes("mutation CreateIssue")) return { createIssue: { id: "new-issue", title: "A valid title", status: "OPEN" } };
     if (query.includes("mutation UpdateIssue")) return { updateIssue: { id: "new-issue" } };
     if (query.includes("mutation PublishIssue")) return { publishIssue: { id: "new-issue" } };
     if (query.includes("mutation DraftCriteria")) return { generateTestCases: [] };
-    if (query.includes("query Source")) return { issueSource: null };
+    if (query.includes("query Source")) return { issueSource: mock.source };
     if (query.includes("query TaskTestCases")) return { testCases: [] };
     return { tokens: [{ id: "token", symbol: "USDC", name: "USD", decimals: 6, chainId: 1 }] };
   }),
@@ -38,6 +39,7 @@ describe("post bounty wizard", () => {
   beforeEach(() => {
     request.mockClear();
     push.mockClear();
+    mock.source = null;
     window.localStorage.clear();
     useAuthStore.setState({ user: { id: "u", role: "CLIENT" } as never, status: "authenticated" });
   });
@@ -151,5 +153,63 @@ describe("post bounty wizard", () => {
     fireEvent.click(publish);
     expect(await screen.findByRole("alert")).toHaveTextContent("This bounty has expired");
     expect(push).not.toHaveBeenCalled();
+  });
+
+  it("saves an edited reward before publishing when the stepper skips to review", async () => {
+    renderForm();
+    await fillStepOne();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    fireEvent.change(screen.getByLabelText("bountyAmount"), { target: { value: "500" } });
+    fireEvent.click(screen.getByRole("button", { name: /Review and publish/ }));
+    const publish = await screen.findByRole("button", { name: "Publish bounty" });
+    await waitFor(() => expect(publish).not.toBeDisabled());
+    fireEvent.click(publish);
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/issues/new-issue"));
+    expect(calls("mutation UpdateIssue")[0]?.[1]).toMatchObject({ input: { id: "new-issue", bountyAmount: "500" } });
+  });
+
+  it("clears the repository, duration and deadline when their fields are emptied", async () => {
+    renderForm();
+    await fillStepOne();
+    fireEvent.change(screen.getByLabelText("githubRepository"), { target: { value: "https://github.com/org/repo" } });
+    fireEvent.change(screen.getByLabelText("estimatedDuration"), { target: { value: "3 days" } });
+    fireEvent.change(screen.getByLabelText("applicationDeadline"), { target: { value: "2999-01-01" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    fireEvent.change(screen.getByLabelText("githubRepository"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("estimatedDuration"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("applicationDeadline"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByRole("heading", { name: "Draft criteria with AI" });
+    expect(calls("mutation UpdateIssue")[0]?.[1]).toMatchObject({ input: { githubRepo: null, timeEstimate: null, expiresAt: null } });
+  });
+
+  it("keeps focus files and the note for AI after a reload", async () => {
+    mock.source = { status: "READY", framework: "vitest", repoUrl: null, ref: null, commitSha: null, error: null, fileTree: [{ path: "src/fee.ts" }, { path: "src/pay.ts" }] };
+    const first = renderForm();
+    await fillStepOne();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByLabelText("src/fee.ts"));
+    fireEvent.change(screen.getByLabelText("Note for AI (optional)"), { target: { value: "Round half up." } });
+    await waitFor(() => expect(window.localStorage.getItem(draftStorageKey("u"))).toContain("Round half up."));
+    first.unmount();
+    renderForm();
+    await waitFor(() => expect(screen.getByLabelText("titleLabel")).toHaveValue("A valid issue title"));
+    fireEvent.click(screen.getByRole("button", { name: /Source and criteria/ }));
+    expect(await screen.findByLabelText("src/fee.ts")).toBeChecked();
+    expect(screen.getByLabelText("Note for AI (optional)")).toHaveValue("Round half up.");
+  });
+
+  it("loads the saved source when a restored draft goes straight to review", async () => {
+    mock.source = { status: "READY", framework: "vitest", repoUrl: null, ref: null, commitSha: null, error: null, fileTree: [{ path: "src/fee.ts" }] };
+    const input = { title: "A valid issue title", description: "A sufficiently detailed scope for this bounty.", category: "BUG_FIX", bountyAmount: "100", tokenId: "token", requiredSkills: [], difficulty: "Hard", timeEstimate: null, expiresAt: null, githubRepo: null };
+    window.localStorage.setItem(draftStorageKey("u"), JSON.stringify({ title: input.title, description: input.description, category: "BUG_FIX", amount: 100, skills: [], difficulty: "Hard", draftId: "new-issue", savedInput: JSON.stringify(input) }));
+    renderForm();
+    await waitFor(() => expect(screen.getByLabelText("titleLabel")).toHaveValue("A valid issue title"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole("button", { name: /Review and publish/ }));
+    await screen.findByRole("button", { name: "Publish bounty" });
+    await waitFor(() => expect(screen.queryByText(/Without source code/)).toBeNull());
   });
 });

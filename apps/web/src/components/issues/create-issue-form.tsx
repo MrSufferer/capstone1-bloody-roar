@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AuthRequiredPanel } from "@/components/auth/auth-required-panel";
 import { useUiPreferences } from "@/lib/ui-preferences";
-import { SourcePanel, type Source } from "@/components/issues/source-panel";
+import { SourcePanel, SOURCE_QUERY, type Source } from "@/components/issues/source-panel";
 import { TestCasePanel } from "@/components/issues/test-case-panel";
 
 const TOKENS_QUERY = `query ActiveTokens { tokens { id symbol name decimals chainId } }`;
@@ -150,6 +150,8 @@ function IssueWizard() {
         if (typeof saved.githubRepo === "string") setGithubRepo(saved.githubRepo);
         if (typeof saved.draftId === "string") setCreatedId(saved.draftId);
         if (typeof saved.savedInput === "string") setSavedInput(saved.savedInput);
+        if (Array.isArray(saved.focusFiles)) setFocusFiles(saved.focusFiles.filter((path: unknown) => typeof path === "string").slice(0, MAX_FOCUS_FILES));
+        if (typeof saved.hint === "string") setHint(saved.hint.slice(0, MAX_HINT));
       }
     } catch {
       window.localStorage.removeItem(storageKey);
@@ -160,11 +162,22 @@ function IssueWizard() {
   useEffect(() => {
     if (!restored || !storageKey) return;
     try {
-      window.localStorage.setItem(storageKey, JSON.stringify({ title, description, category, amount, skills, difficulty, timeEstimate, deadline, githubRepo, draftId: createdId, savedInput }));
+      window.localStorage.setItem(storageKey, JSON.stringify({ title, description, category, amount, skills, difficulty, timeEstimate, deadline, githubRepo, draftId: createdId, savedInput, focusFiles, hint }));
     } catch {
       return;
     }
-  }, [restored, storageKey, title, description, category, amount, skills, difficulty, timeEstimate, deadline, githubRepo, createdId, savedInput]);
+  }, [restored, storageKey, title, description, category, amount, skills, difficulty, timeEstimate, deadline, githubRepo, createdId, savedInput, focusFiles, hint]);
+
+  useEffect(() => {
+    if (!createdId) return;
+    let active = true;
+    void graphqlRequest<{ issueSource: Source | null }>(SOURCE_QUERY, { id: createdId })
+      .then((result) => { if (active) setSource((current) => current ?? result.issueSource); })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [createdId]);
 
   const addImages = (files: File[]) => {
     const picked = files.filter((file) => file.type.startsWith("image/") && file.size <= 5 * 1024 * 1024);
@@ -191,9 +204,9 @@ function IssueWizard() {
       tokenId,
       requiredSkills: skills,
       ...(difficulty ? { difficulty } : {}),
-      ...(timeEstimate.trim() ? { timeEstimate: timeEstimate.trim() } : {}),
-      ...(deadline ? { expiresAt: new Date(`${deadline}T23:59:59`).toISOString() } : {}),
-      ...(githubRepo.trim() ? { githubRepo: githubRepo.trim() } : {}),
+      timeEstimate: timeEstimate.trim() || null,
+      expiresAt: deadline ? new Date(`${deadline}T23:59:59`).toISOString() : null,
+      githubRepo: githubRepo.trim() || null,
     };
     const serialized = JSON.stringify(input);
     if (createdId && serialized === savedInput && imageFiles.length === 0) return createdId;
@@ -378,7 +391,7 @@ function IssueWizard() {
           const reachable = number === 1 || Boolean(createdId);
           return (
             <li key={label} className={step === number ? "on" : step > number ? "done" : ""} aria-current={step === number ? "step" : undefined}>
-              <button type="button" disabled={!reachable || step === number} onClick={() => setStep(number)} style={{ display: "flex", alignItems: "center", gap: 8, background: "none", border: 0, padding: 0, color: "inherit", font: "inherit", cursor: reachable ? "pointer" : "default" }}>
+              <button type="button" disabled={!reachable || step === number || saving} onClick={() => void (step === 1 ? saveDraft().then((id) => { if (id) setStep(number); }) : setStep(number))} style={{ display: "flex", alignItems: "center", gap: 8, background: "none", border: 0, padding: 0, color: "inherit", font: "inherit", cursor: reachable ? "pointer" : "default" }}>
                 <span className="n">{number}</span>{label}
               </button>
             </li>
