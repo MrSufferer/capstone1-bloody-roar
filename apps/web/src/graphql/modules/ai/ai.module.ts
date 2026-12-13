@@ -254,6 +254,17 @@ export async function lockCriteriaIssue(tx: Prisma.TransactionClient, issueId: s
   if (reason) throw gqlError(CRITERIA_BLOCK_MESSAGES[reason], reason);
 }
 
+export async function lockSourceIssue(tx: Prisma.TransactionClient, issueId: string, userId: string) {
+  await tx.$queryRaw`SELECT id FROM issues WHERE id = ${issueId} FOR UPDATE`;
+  const issue = await tx.issue.findUnique({ where: { id: issueId }, select: { clientId: true, status: true } });
+  if (!issue) throw gqlError(CRITERIA_BLOCK_MESSAGES.NOT_FOUND, "NOT_FOUND");
+  if (issue.clientId !== userId) throw gqlError(CRITERIA_BLOCK_MESSAGES.FORBIDDEN, "FORBIDDEN");
+  const source = await tx.sourceSnapshot.findUnique({ where: { issueId } });
+  if (!source?.storagePath || !source.sha256) await lockCriteriaIssue(tx, issueId, userId);
+  else if (issue.status === IssueStatus.COMPLETED || issue.status === IssueStatus.CANCELLED) throw gqlError(CRITERIA_BLOCK_MESSAGES.ISSUE_NOT_EDITABLE, "ISSUE_NOT_EDITABLE");
+  return source;
+}
+
 export const BriefCheckRef = builder.objectRef<{ errors: string[]; warnings: string[]; briefHash: string | null }>("BriefCheck").implement({
   fields: (t) => ({
     errors: t.field({ type: ["String"], resolve: (check) => check.errors }),
