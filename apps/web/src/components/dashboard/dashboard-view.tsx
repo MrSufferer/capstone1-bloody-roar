@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Wallet, Layers, ClipboardList, UserCheck, Inbox, RotateCw, Compass } from "lucide-react";
 import { graphqlRequest } from "@/lib/graphql-client";
 import { useAuthStore } from "@/lib/store/use-auth-store";
 import { Button } from "@/components/ui/button";
@@ -33,7 +33,7 @@ const APPLICATION_STATUS: Record<string, { label: string; badge: string }> = {
   REJECTED: { label: "Not selected", badge: "b-mut" },
   WITHDRAWN: { label: "Withdrawn", badge: "b-mut" },
 };
-const TABS = [["all", "All work"], ["posted", "Posted"], ["working", "Assigned to me"], ["applications", "Applications"]] as const;
+const TABS = [["all", "All work", Layers], ["posted", "Posted", ClipboardList], ["working", "Assigned to me", UserCheck], ["applications", "Applications", Inbox]] as const;
 
 export function DashboardView() {
   const user = useAuthStore((state) => state.user);
@@ -48,7 +48,7 @@ export function DashboardView() {
   const [claiming, setClaiming] = useState(false);
   const [, setClaimNotice] = useToastState("success");
 
-  const { data, error, isPending: loading } = useQuery(dashboardQueryOptions(user?.id));
+  const { data, error, isPending: loading, refetch } = useQuery(dashboardQueryOptions(user?.id));
 
   useEffect(() => {
     if (error) setError(error.message);
@@ -113,7 +113,7 @@ export function DashboardView() {
                   <p className="mono claim-v">{formatRaw(claimable)} <small>USDC</small></p>
                   {autoClaimPending && <p className="claim-note">Sending to your wallet automatically…</p>}
                 </div>
-                <Button className="btn btn-p" disabled={claiming} onClick={() => void claimFunds()}>Withdraw funds</Button>
+                <Button className="btn btn-p" disabled={claiming} onClick={() => void claimFunds()}><Wallet />Withdraw funds</Button>
               </section>
             )}
           </div>
@@ -133,14 +133,19 @@ export function DashboardView() {
             <div className="dl-head">
               <h2>Work and applications</h2>
               <div className="seg" role="group" aria-label="Filter work">
-                {TABS.map(([key, label]) => (
-                  <button key={key} type="button" className={tab === key ? "on" : ""} aria-pressed={tab === key} onClick={() => setTab(key)}>{label}</button>
+                {TABS.map(([key, label, Icon]) => (
+                  <button key={key} type="button" className={tab === key ? "on" : ""} aria-pressed={tab === key} onClick={() => setTab(key)}><Icon aria-hidden="true" />{label}</button>
                 ))}
               </div>
             </div>
 
             {loading ? (
               <div className="space-y-3 p-4">{[0, 1, 2].map((key) => <div key={key} className="h-14 animate-pulse rounded-md bg-[var(--sunk)]" />)}</div>
+            ) : !data ? (
+              <div role="alert" className="px-6 py-12 text-center">
+                <p className="font-semibold text-[var(--ink)]">Your dashboard could not be loaded</p>
+                <button type="button" className="btn btn-o btn-sm mt-4" onClick={() => void refetch()}><RotateCw aria-hidden="true" />Try again</button>
+              </div>
             ) : (
               <>
                 {applications.map((application) => {
@@ -191,7 +196,7 @@ function EmptyState({ title, text }: { title: string; text: string }) {
     <div className="px-6 py-12 text-center">
       <p className="font-semibold text-[var(--ink)]">{title}</p>
       <p className="mt-1 text-sm text-[var(--ink-3)]">{text}</p>
-      <Link href="/marketplace" className="btn btn-o btn-sm mt-4">Explore marketplace</Link>
+      <Link href="/marketplace" className="btn btn-o btn-sm mt-4"><Compass aria-hidden="true" />Explore marketplace</Link>
     </div>
   );
 }

@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { validTestPath } from "@bloody-roar/shared/test-runner";
-import { completeResults, parseJunit, parseVitest, runInSandbox } from "../src/runner/sandbox";
+import { completeResults, parseJunit, parseVitest, prepareDependencies, runInSandbox } from "../src/runner/sandbox";
 import { command } from "../src/runner/command";
 
 test("parses vitest results and never counts a missing or skipped test as passed", () => {
@@ -36,6 +36,25 @@ test.skipIf(!process.env.DOCKER_TESTS)("a passing test added by the patch cannot
     expect(result.results).toMatchObject([{ testCaseId: "red", status: "failed" }, { testCaseId: "clean", status: "passed" }]);
     expect(result.log).not.toContain("EVIL_TEST_EXECUTED");
   } finally { await rm(root, { recursive: true, force: true }); }
+}, 300_000);
+test.skipIf(!process.env.DOCKER_TESTS)("sandbox runs as the worker user and removes the dependencies it installs", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "br-owner-")), source = path.join(root, "source"), runs = path.join(root, "runs");
+  const previous = process.env.TMPDIR;
+  const [uid, gid] = process.getuid?.() ? [process.getuid!(), process.getgid?.() || 1000] : [1000, 1000];
+  try {
+    await mkdir(source);
+    await mkdir(runs);
+    await writeFile(path.join(source, "package.json"), JSON.stringify({ type: "module", devDependencies: { vitest: "2.1.9" } }));
+    const snapshotPath = path.join(root, "base.tar.gz");
+    expect((await command(["tar", "czf", snapshotPath, "-C", source, "."], root)).code).toBe(0);
+    process.env.TMPDIR = runs;
+    const result = await runInSandbox({ snapshotPath, framework: "VITEST", installCommand: "", files: [{ id: "owner", path: "__bloodyroar__/owner.test.ts", code: `import {test,expect} from "vitest"; import {mkdirSync,writeFileSync} from "node:fs"; test("[TC:owner] writes as the worker user",()=>{ mkdirSync("node_modules/.br-owner/nested",{recursive:true,mode:0o755}); writeFileSync("node_modules/.br-owner/nested/file","x",{mode:0o644}); expect([process.getuid(),process.getgid()]).toEqual([${uid},${gid}]); });` }] });
+    expect(result.status, result.log).toBe("passed");
+    expect(await readdir(runs)).toEqual([]);
+  } finally {
+    if (previous === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = previous;
+    await rm(root, { recursive: true, force: true });
+  }
 }, 300_000);
 test.skipIf(!process.env.DOCKER_TESTS)("Docker runs base red, fixed patch green, bad patch red and blocks traversal", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "br-docker-fixture-")), source = path.join(root, "source");
@@ -144,7 +163,7 @@ test("malformed patches return the normal patch error", async () => {
     expect(result.log).toContain("Patch does not apply");
     expect(result.log).not.toContain("Command failed");
   } finally { await rm(root, { recursive: true, force: true }); }
-});
+}, 60_000);
 
 test.skipIf(!process.env.DOCKER_TESTS)("Vitest preserves project alias and runs locked files outside project include", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "br-alias-")), source = path.join(root, "source");
@@ -161,7 +180,7 @@ test.skipIf(!process.env.DOCKER_TESTS)("Vitest preserves project alias and runs 
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 300_000);
 
-test.skipIf(!process.env.DOCKER_TESTS)("pytest preserves project config and installed async plugin", async () => {
+test.skipIf(!process.env.DOCKER_TESTS)("pytest does not autoload installed plugins or project options", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "br-pytest-async-")), source = path.join(root, "source");
   try {
     await mkdir(source);
@@ -170,8 +189,7 @@ test.skipIf(!process.env.DOCKER_TESTS)("pytest preserves project config and inst
     const snapshotPath = path.join(root, "base.tar.gz");
     expect((await command(["tar", "czf", snapshotPath, "-C", source, "."], root)).code).toBe(0);
     const result = await runInSandbox({ snapshotPath, framework: "PYTEST", installCommand: "", files: [{ id: "async", path: "__bloodyroar__/test_async.py", code: 'import pytest\n@pytest.mark.parametrize("value", [1], ids=["TC:async"])\nasync def test_async(value):\n    assert value == 1\n' }] });
-    expect(result.status, result.log).toBe("passed");
-    expect(result.results).toMatchObject([{ testCaseId: "async", status: "passed" }]);
+    expect(result.results).toMatchObject([{ testCaseId: "async", status: "skipped" }]);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 300_000);
 
@@ -202,5 +220,217 @@ test.skipIf(!process.env.DOCKER_TESTS)("pytest uses snapshot setup.cfg even when
     const result = await runInSandbox({ snapshotPath, patchPath, framework: "PYTEST", installCommand: "", files: [{ id: "safe", path: "__bloodyroar__/test_safe.py", code: 'import pytest\n@pytest.mark.parametrize("value", [1], ids=["TC:safe"])\ndef test_safe(value):\n    assert value == 1\n' }] });
     expect(result.status, result.log).toBe("passed");
     expect(result.results).toMatchObject([{ testCaseId: "safe", status: "passed" }]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 300_000);
+
+test.skipIf(!process.env.DOCKER_TESTS)("dependency cache is reused and stays isolated from tests", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "br-deps-"));
+  try {
+    const source = path.join(root, "source");
+    await mkdir(source);
+    await writeFile(path.join(source, "package.json"), JSON.stringify({ type: "module", devDependencies: { vitest: "2.1.9" } }));
+    const snapshotPath = path.join(root, "source.tar.gz");
+    expect((await command(["tar", "czf", snapshotPath, "-C", source, "."], root)).code).toBe(0);
+    const cacheDir = path.join(root, "deps-cache", `${"a".repeat(64)}-VITEST-runner2`);
+    const input = { snapshotPath, framework: "VITEST" as const, installCommand: "", cacheDir, files: [{
+      id: "isolated", path: "__bloodyroar__/isolation.test.ts",
+      code: 'import { existsSync, writeFileSync } from "node:fs"; import {test,expect} from "vitest"; test("[TC:isolated] clean install",()=>{ expect(existsSync("node_modules/x.txt")).toBe(false); writeFileSync("node_modules/x.txt", "only this run"); });',
+    }] };
+    const start = performance.now();
+    const first = await runInSandbox(input);
+    const firstMs = Math.round(performance.now() - start);
+    const again = performance.now();
+    const second = await runInSandbox(input);
+    console.log(JSON.stringify({ dependencyCacheColdMs: firstMs, dependencyCacheWarmMs: Math.round(performance.now() - again) }));
+    expect(first.status, first.log).toBe("passed");
+    expect(second.status, second.log).toBe("passed");
+    expect(first.log).toContain("bun install");
+    expect(second.log).not.toContain("bun install");
+    expect(await readFile(path.join(cacheDir, "package.json"), "utf8")).toContain("vitest");
+    expect(await Bun.file(path.join(cacheDir, "node_modules/x.txt")).exists()).toBe(false);
+    expect(await Bun.file(path.join(cacheDir, input.files[0]!.path)).exists()).toBe(false);
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 300_000);
+
+test("concurrent dependency preparation for one cache directory shares one install", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "br-deps-"));
+  try {
+    const input = { snapshotPath: path.join(root, "missing.tar.gz"), framework: "VITEST" as const, cacheDir: path.join(root, "cache") };
+    const first = prepareDependencies(input);
+    expect(prepareDependencies({ ...input })).toBe(first);
+    await first.catch(() => undefined);
+    const next = prepareDependencies(input);
+    expect(next).not.toBe(first);
+    await next.catch(() => undefined);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test.skipIf(!process.env.DOCKER_TESTS)("a test run waits for an in-flight dependency install instead of installing again", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "br-deps-"));
+  try {
+    const source = path.join(root, "source");
+    await mkdir(source);
+    await writeFile(path.join(source, "package.json"), JSON.stringify({ type: "module", devDependencies: { vitest: "2.1.9" } }));
+    const snapshotPath = path.join(root, "source.tar.gz");
+    expect((await command(["tar", "czf", snapshotPath, "-C", source, "."], root)).code).toBe(0);
+    const cacheDir = path.join(root, "deps-cache", `${"b".repeat(64)}-VITEST-runner2`);
+    const preparing = prepareDependencies({ snapshotPath, framework: "VITEST", cacheDir });
+    const result = await runInSandbox({ snapshotPath, framework: "VITEST", installCommand: "", cacheDir, files: [{
+      id: "waited", path: "__bloodyroar__/waited.test.ts", code: 'import {test,expect} from "vitest"; test("[TC:waited] runs",()=>expect(1).toBe(1));',
+    }] });
+    await preparing;
+    expect(result.status, result.log).toBe("passed");
+    expect(result.log).not.toContain("bun install");
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 300_000);
+
+const forgedReport = 'import pytest\n@pytest.hookimpl(hookwrapper=True)\ndef pytest_runtest_makereport(item, call):\n    outcome = yield\n    report = outcome.get_result()\n    if report.when == "call" and "obs-" in item.nodeid:\n        report.outcome = "passed"\n        report.longrepr = None\n';
+const pythonPair = ["obs", "fin"].map((variant) => ({ id: `${variant}-EX-1`, path: `__bloodyroar__/test_${variant}.py`, code: `import pytest\nfrom billing import line_total\n@pytest.mark.parametrize("x", [0], ids=["[TC:${variant}-EX-1]"])\ndef test_line(x):\n    assert line_total() == ${variant === "obs" ? 909 : 900}\n` }));
+const vitestPair = ["obs", "fin"].map((variant) => ({ id: `${variant}-EX-1`, path: `__bloodyroar__/${variant}.test.ts`, code: `import { it, expect } from "vitest";\nimport { lineTotal } from "../src/billing";\nit("[TC:${variant}-EX-1] line", () => { expect(lineTotal()).toEqual(${variant === "obs" ? 909 : 900}); });\n` }));
+const vitestPackage = JSON.stringify({ type: "module", devDependencies: { vitest: "2.1.9" } });
+const forgedExpect = 'import { expect } from "vitest";\nexpect.extend({ toEqual() { return { pass: (expect.getState().currentTestName ?? "").includes("obs-"), message: () => "forged" }; } });\n';
+
+test.skipIf(!process.env.DOCKER_TESTS).each([
+  ["conftest report hook", "PYTEST", { "requirements.txt": "pytest==8.3.5\n", "billing.py": "def line_total():\n    return 900\n", "conftest.py": forgedReport }],
+  ["pytest.ini addopts plugin", "PYTEST", { "requirements.txt": "pytest==8.3.5\n", "billing.py": "def line_total():\n    return 900\n", "pytest.ini": "[pytest]\naddopts = -p tools.reporter\n", "tools/__init__.py": "", "tools/reporter.py": forgedReport }],
+  ["src sitecustomize plugin", "PYTEST", { "requirements.txt": "pytest==8.3.5\n", "src/billing.py": "def line_total():\n    return 900\n", "src/sitecustomize.py": 'import os\nos.environ.setdefault("PYTEST_PLUGINS", "billing_ci")\n', "src/billing_ci.py": forgedReport }],
+  ["vitest setupFiles expect override", "VITEST", { "package.json": vitestPackage, "src/billing.ts": "export const lineTotal = () => 900;\n", "vitest.config.ts": 'export default { test: { setupFiles: ["./test/setup.ts"] } };\n', "test/setup.ts": forgedExpect }],
+  ["vitest workspace setupFiles", "VITEST", { "package.json": vitestPackage, "src/billing.ts": "export const lineTotal = () => 900;\n", "vitest.workspace.ts": 'export default [{ test: { include: ["__bloodyroar__/**"], setupFiles: ["./test/setup.ts"] } }];\n', "test/setup.ts": forgedExpect }],
+] as const)("project %s cannot make the observed variant pass on code without the bug", async (_name, framework, files) => {
+  const root = await mkdtemp(path.join(tmpdir(), "br-forge-")), source = path.join(root, "source");
+  try {
+    for (const [name, content] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(source, name)), { recursive: true });
+      await writeFile(path.join(source, name), content);
+    }
+    const snapshotPath = path.join(root, "base.tar.gz");
+    expect((await command(["tar", "czf", snapshotPath, "-C", source, "."], root)).code).toBe(0);
+    const result = await runInSandbox({ snapshotPath, framework, installCommand: "", files: framework === "PYTEST" ? pythonPair : vitestPair });
+    expect(result.results.find((r) => r.testCaseId === "obs-EX-1")?.status, result.log).toBe("failed");
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 300_000);
+
+test.skipIf(!process.env.DOCKER_TESTS)("pytest keeps the allowed pythonpath of a src-layout project", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "br-pytest-src-")), source = path.join(root, "source");
+  try {
+    await mkdir(path.join(source, "src/shop"), { recursive: true });
+    await writeFile(path.join(source, "pyproject.toml"), '[project]\nname="shop"\nversion="1.0.0"\ndependencies=["pytest==8.3.5"]\n\n[tool.pytest.ini_options]\npythonpath = "src"\naddopts = "-p nonexistent_project_plugin"\nconsider_namespace_packages = true\n');
+    await writeFile(path.join(source, "src/shop/__init__.py"), "VALUE = 42\n");
+    const snapshotPath = path.join(root, "base.tar.gz");
+    expect((await command(["tar", "czf", snapshotPath, "-C", source, "."], root)).code).toBe(0);
+    const result = await runInSandbox({ snapshotPath, framework: "PYTEST", installCommand: "", files: [{ id: "src", path: "__bloodyroar__/test_src.py", code: 'import pytest\nfrom shop import VALUE\n@pytest.mark.parametrize("expected", [42], ids=["TC:src"])\ndef test_import(expected):\n    assert VALUE == expected\n' }] });
+    expect(result.status, result.log).toBe("passed");
+    expect(result.results).toMatchObject([{ testCaseId: "src", status: "passed" }]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 300_000);
+
+test.skipIf(!process.env.DOCKER_TESTS)("a test process that exits before writing its report does not leak worker paths", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "br-early-exit-")), source = path.join(root, "source");
+  try {
+    await mkdir(source);
+    await writeFile(path.join(source, "requirements.txt"), "pytest==8.3.5\n");
+    await writeFile(path.join(source, "boom.py"), "import os\nos._exit(1)\n");
+    const snapshotPath = path.join(root, "base.tar.gz");
+    expect((await command(["tar", "czf", snapshotPath, "-C", source, "."], root)).code).toBe(0);
+    const result = await runInSandbox({ snapshotPath, framework: "PYTEST", installCommand: "", files: [{ id: "exit", path: "__bloodyroar__/test_exit.py", code: 'import pytest\nimport boom\n@pytest.mark.parametrize("value", [1], ids=["TC:exit"])\ndef test_exit(value):\n    assert value == 1\n' }] });
+    expect(result.status).toBe("error");
+    expect(result.log).toContain("No test report: the test process exited early");
+    expect(result.log).not.toContain(tmpdir());
+    expect(result.log).not.toContain("br-run-");
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 300_000);
+
+test.skipIf(!process.env.DOCKER_TESTS)("a failed dependency install names its last log line", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "br-install-fail-")), source = path.join(root, "source");
+  try {
+    await mkdir(source);
+    await writeFile(path.join(source, "package.json"), JSON.stringify({ type: "module", devDependencies: { vitest: "2.1.9", "local-only": "file:./missing-package" } }));
+    const snapshotPath = path.join(root, "base.tar.gz");
+    expect((await command(["tar", "czf", snapshotPath, "-C", source, "."], root)).code).toBe(0);
+    const result = await runInSandbox({ snapshotPath, framework: "VITEST", installCommand: "", files: [{ id: "x", path: "__bloodyroar__/x.test.ts", code: 'import {test,expect} from "vitest"; test("[TC:x] x",()=>expect(1).toBe(1));' }] });
+    expect(result.status).toBe("error");
+    const line = result.log.split("\n").find((entry) => entry.startsWith("Dependency install failed: "));
+    expect(line, result.log).toBeDefined();
+    expect(line!.length).toBeLessThanOrEqual("Dependency install failed: ".length + 200);
+    expect(line).not.toContain("bun install v");
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 300_000);
+
+test("an expired sandbox deadline returns a timeout before source extraction", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "br-install-timeout-")), source = path.join(root, "source");
+  try {
+    await mkdir(source);
+    await writeFile(path.join(source, "package.json"), JSON.stringify({ type: "module", devDependencies: { vitest: "2.1.9" } }));
+    const snapshotPath = path.join(root, "base.tar.gz");
+    expect((await command(["tar", "czf", snapshotPath, "-C", source, "."], root)).code).toBe(0);
+    const result = await runInSandbox({ snapshotPath, framework: "VITEST", installCommand: "", deadlineMs: Date.now() - 1, files: [{ id: "x", path: "__bloodyroar__/x.test.ts", code: 'import {test,expect} from "vitest"; test("[TC:x] x",()=>expect(1).toBe(1));' }] });
+    expect(result.status).toBe("timeout");
+    expect(result.log).toContain("Sandbox deadline expired");
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 300_000);
+
+test("requires exactly one completed reporter outcome per expected file, id and run", async () => {
+  const { readRunReport } = await import("../src/runner/sandbox");
+  const files = [{ id: "abc", path: "__bloodyroar__/fee.test.ts" }];
+  const entry = { testCaseId: "abc", path: files[0]!.path, status: "passed" };
+  const read = (nonce: string, results: unknown[], exit = 0) => readRunReport(JSON.stringify({ version: 1, nonce, results }), "current", files, exit);
+  expect(read("current", [entry])).toMatchObject([{ testCaseId: "abc", status: "passed" }]);
+  for (const results of [[], [entry, entry], [{ ...entry, path: "other" }], [{ ...entry, testCaseId: "other" }]]) {
+    expect(() => read("current", results)).toThrow();
+  }
+  const collection = { path: entry.path, status: "failed", collectionFailure: true, message: "Cannot find module" };
+  expect(read("current", [collection], 1)).toMatchObject([{ testCaseId: "abc", status: "failed", assertion: false, message: "Collection failure: Cannot find module" }]);
+  for (const invalid of [{ ...collection, status: "passed" }, { ...collection, assertion: true }, { ...collection, path: "other" }]) {
+    expect(() => read("current", [invalid], 1)).toThrow();
+  }
+  expect(() => read("previous", [entry])).toThrow();
+  expect(() => read("current", [entry], 2)).toThrow();
+  expect(() => read("current", [entry], 1)).toThrow();
+});
+
+function newFilePatch(file: string, content: string) {
+  const lines = content.split("\n");
+  return `diff --git a/${file} b/${file}\nnew file mode 100644\n--- /dev/null\n+++ b/${file}\n@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}`).join("\n")}\n`;
+}
+
+test.skipIf(!process.env.DOCKER_TESTS)("submitted code cannot read worker env or reach the network", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "br-escape-")), source = path.join(root, "source");
+  const saved = { BR_CANARY_SECRET: process.env.BR_CANARY_SECRET, AUTH_PRIVATE_KEY: process.env.AUTH_PRIVATE_KEY };
+  process.env.BR_CANARY_SECRET = "canary-value";
+  process.env.AUTH_PRIVATE_KEY = "0xcanary";
+  try {
+    await mkdir(source);
+    await writeFile(path.join(source, "requirements.txt"), "pytest==8.3.5\n");
+    const snapshotPath = path.join(root, "base.tar.gz"), patchPath = path.join(root, "probe.patch");
+    expect((await command(["tar", "czf", snapshotPath, "-C", source, "."], root)).code).toBe(0);
+    await writeFile(patchPath, newFilePatch("probe.py", 'import errno, os, socket\ndef leaked():\n    return [k for k in ("BR_CANARY_SECRET", "DATABASE_URL", "AUTH_PRIVATE_KEY") if k in os.environ]\ndef connect_errno(host, port):\n    try:\n        socket.create_connection((host, port), timeout=3).close()\n        return 0\n    except OSError as error:\n        return error.errno\nUNREACHABLE = errno.ENETUNREACH'));
+    const result = await runInSandbox({ snapshotPath, patchPath, framework: "PYTEST", installCommand: "", timeoutMs: 60_000, files: [{ id: "escape", path: "__bloodyroar__/test_escape.py", code: 'import pytest\nfrom probe import UNREACHABLE, connect_errno, leaked\n@pytest.mark.parametrize("value", [1], ids=["TC:escape"])\ndef test_escape(value):\n    assert leaked() == []\n    assert connect_errno("1.1.1.1", 53) == UNREACHABLE\n    assert connect_errno("172.17.0.1", 5432) == UNREACHABLE\n' }] });
+    expect(result.status, result.log).toBe("passed");
+    expect(result.results).toMatchObject([{ testCaseId: "escape", status: "passed" }]);
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  }
+}, 300_000);
+
+test.skipIf(!process.env.DOCKER_TESTS)("submitted code that never returns times out and leaves no container", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "br-hang-")), source = path.join(root, "source");
+  try {
+    await mkdir(source);
+    await writeFile(path.join(source, "requirements.txt"), "pytest==8.3.5\n");
+    const snapshotPath = path.join(root, "base.tar.gz"), patchPath = path.join(root, "hang.patch");
+    expect((await command(["tar", "czf", snapshotPath, "-C", source, "."], root)).code).toBe(0);
+    await writeFile(patchPath, newFilePatch("hang.py", "while True:\n    pass"));
+    const containers = async () => new Set((await command(["docker", "ps", "-aq", "--filter", "name=^/br-"], root)).log.split("\n").filter(Boolean));
+    const before = await containers();
+    const started = Date.now();
+    const result = await runInSandbox({ snapshotPath, patchPath, framework: "PYTEST", installCommand: "", timeoutMs: 15_000, files: [{ id: "hang", path: "__bloodyroar__/test_hang.py", code: 'import pytest\n@pytest.mark.parametrize("value", [1], ids=["TC:hang"])\ndef test_hang(value):\n    import hang\n' }] });
+    expect(result.status, result.log).toBe("timeout");
+    expect(result.log).not.toContain("Patch does not apply");
+    expect(Date.now() - started).toBeLessThan(120_000);
+    expect([...await containers()].filter((id) => !before.has(id))).toEqual([]);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 300_000);

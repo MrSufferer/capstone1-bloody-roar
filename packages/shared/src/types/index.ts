@@ -76,14 +76,17 @@ export interface ChatMessagePayload {
   conversationId?: string;
   id: string;
   content: string;
-  type: "TEXT" | "FILE";
+  type: "TEXT" | "FILE" | "SYSTEM";
   senderId: string;
   senderName?: string;
   senderAvatar?: string;
   issueId: string;
   wasModified: boolean;
+  attachmentId?: string;
   fileUrl?: string;
   fileName?: string;
+  fileSize?: number;
+  fileMime?: string;
   replyToId?: string;
   createdAt: string;
 }

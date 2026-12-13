@@ -1,13 +1,15 @@
 "use client";
 
 import { useToastState } from "@/lib/toast";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { uploadFile } from "@/lib/upload";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
+import { uploadFile, uploadType } from "@/lib/upload";
 import { io, type Socket } from "socket.io-client";
-import { Check, CircleHelp, FileText, Paperclip, Send, ShieldCheck, X } from "lucide-react";
+import { Check, CircleHelp, FileText, Paperclip, Send, ShieldCheck, X, ChevronUp } from "lucide-react";
 import Image from "next/image";
-import { CHAT_FILE_TYPES } from "@bloody-roar/shared/constants";
-import { graphqlRequest } from "@/lib/graphql-client";
+import * as Dialog from "@radix-ui/react-dialog";
+import { CHAT_FILE_TYPES, CHAT_MAX_FILE_SIZE_BYTES } from "@bloody-roar/shared/constants";
+import { formatFileSize } from "@bloody-roar/shared/utils";
+import { GraphQLRequestError, graphqlRequest } from "@/lib/graphql-client";
 import { useAuthStore } from "@/lib/store/use-auth-store";
 import { Button } from "@/components/ui/button";
 import type { ChatMessagePayload } from "@bloody-roar/shared/types";
@@ -37,7 +39,7 @@ type HistoryMessage = {
   replyToId?: string | null;
   createdAt: string;
   sender: { name?: string | null; avatar?: string | null };
-  attachments: Array<{ fileName: string; fileUrl: string; fileSize: number; fileMime: string }>;
+  attachments: Array<{ id: string; fileName: string; fileUrl: string; fileSize: number; fileMime: string }>;
 };
 
 type HistoryResponse = {
@@ -47,7 +49,7 @@ type HistoryResponse = {
   };
 };
 
-type DisplayMessage = ChatMessagePayload & { fileSize?: number; fileMime?: string };
+type DisplayMessage = ChatMessagePayload;
 type ConnectionState = "connecting" | "joining" | "ready" | "offline";
 
 function mergeMessages(...groups: DisplayMessage[][]): DisplayMessage[] {
@@ -64,7 +66,7 @@ function toDisplayMessage(node: HistoryMessage): DisplayMessage {
   return {
     id: node.id,
     content: node.content,
-    type: node.type === "SYSTEM" ? "TEXT" : node.type,
+    type: node.type,
     senderId: node.senderId,
     senderName: node.sender.name ?? "Member",
     ...(node.sender.avatar ? { senderAvatar: node.sender.avatar } : {}),
@@ -73,6 +75,7 @@ function toDisplayMessage(node: HistoryMessage): DisplayMessage {
     wasModified: node.wasModified,
     ...(node.replyToId ? { replyToId: node.replyToId } : {}),
     ...(attachment ? {
+      attachmentId: attachment.id,
       fileUrl: attachment.fileUrl,
       fileName: attachment.fileName,
       fileSize: attachment.fileSize,
@@ -82,6 +85,46 @@ function toDisplayMessage(node: HistoryMessage): DisplayMessage {
   };
 }
 
+
+const REPORT_REASONS = ["MALWARE", "NSFW", "SPAM", "OTHER"] as const;
+
+function FileReport({ attachmentId }: { attachmentId: string }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState<(typeof REPORT_REASONS)[number]>("SPAM");
+  const [state, setState] = useState<"idle" | "sending" | "reported" | "duplicate">("idle");
+  const [error, setError] = useState<string | null>(null);
+  if (state === "reported" || state === "duplicate") return <p className="mt-1 px-1 text-[10px] text-[color:var(--ink-3)]">{state === "reported" ? "Reported" : "Already reported"}</p>;
+  if (!open) return <button type="button" onClick={() => setOpen(true)} className="mt-1 px-1 text-[10px] text-[color:var(--ink-3)] underline-offset-2 hover:underline">Report</button>;
+  const submit = async () => {
+    setState("sending"); setError(null);
+    try {
+      await graphqlRequest(`mutation ReportAttachment($attachmentId: ID!, $reason: ReportReason!) { reportAttachment(attachmentId: $attachmentId, reason: $reason) }`, { attachmentId, reason });
+      setState("reported");
+    } catch (cause) {
+      if (cause instanceof GraphQLRequestError && cause.code === "CONFLICT") { setState("duplicate"); return; }
+      setState("idle");
+      setError(cause instanceof Error ? cause.message : "Could not report this file.");
+    }
+  };
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-2 px-1 text-[10px] text-[color:var(--ink-3)]">
+      <select aria-label="Report reason" value={reason} onChange={(event) => setReason(event.target.value as typeof reason)} className="rounded border border-[color:var(--line)] bg-[color:var(--surface)] px-1.5 py-1 text-[11px] text-[color:var(--ink)]">
+        {REPORT_REASONS.map((value) => <option key={value} value={value}>{value === "NSFW" ? "NSFW" : value.charAt(0) + value.slice(1).toLowerCase()}</option>)}
+      </select>
+      <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-[11px]" disabled={state === "sending"} onClick={() => void submit()} aria-label="Confirm report">Report file</Button>
+      <button type="button" onClick={() => { setOpen(false); setError(null); }} className="hover:underline">Cancel</button>
+      {error && <span role="alert" className="text-[color:var(--bad)]">{error}</span>}
+    </div>
+  );
+}
+
+const INLINE_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const CHAT_FILE_ERRORS: Record<string, string> = {
+  FILE_TYPE_NOT_ALLOWED: "This file type can't be sent in chat.",
+  FILE_TOO_LARGE: "Chat files must be 10 MB or smaller.",
+  FILE_CONTENT_MISMATCH: "The file content doesn't match its type.",
+  FILE_CONTAINS_SECRET: "This file looks like it contains a secret, so it can't be sent in chat.",
+};
 
 function initials(name: string) {
   return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "?";
@@ -109,6 +152,18 @@ export function ChatRoom({
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [content, setContent] = useState("");
   const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [brokenImages, setBrokenImages] = useState<Set<string>>(() => new Set());
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [viewing, setViewing] = useState<DisplayMessage | null>(null);
+  const [dragTarget, setDragTarget] = useState<"attach" | "send" | null>(null);
+  const viewerOpener = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!pendingFile || !INLINE_IMAGE_TYPES.includes(pendingFile.type)) return setPreviewUrl(null);
+    const url = URL.createObjectURL(pendingFile);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [pendingFile]);
   const [isSending, setIsSending] = useState(false);
   const [, setError] = useToastState("error");
   const [connection, setConnection] = useState<ConnectionState>("connecting");
@@ -118,6 +173,7 @@ export function ChatRoom({
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const pendingScrollAdjustment = useRef<{ height: number; top: number } | null>(null);
   const stickToBottom = useRef(true);
+  const historyGeneration = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -125,6 +181,25 @@ export function ChatRoom({
     let active = true;
     const client = io({ transports: ["websocket", "polling"], withCredentials: true });
     setSocket(client);
+    const controller = new AbortController();
+    const received: string[] = [];
+    const loadLatest = () => {
+      const since = received.length, generation = ++historyGeneration.current;
+      return graphqlRequest<HistoryResponse>(CHAT_QUERY, { conversationId, after: null }, controller.signal)
+        .then((response) => {
+          if (!active || generation !== historyGeneration.current) return;
+          const history = response.messages.edges.map(({ node }) => toDisplayMessage(node));
+          const fresh = new Set(received.slice(since));
+          setMessages((current) => mergeMessages(history, current.filter((message) => fresh.has(message.id))));
+          setHasOlderMessages(response.messages.pageInfo.hasNextPage);
+          setHistoryCursor(response.messages.pageInfo.startCursor ?? null);
+          const latest = history.at(-1);
+          if (latest) void graphqlRequest(`mutation Read($id: ID!, $message: ID!) { markConversationRead(conversationId: $id, throughMessageId: $message) }`, { id: conversationId, message: latest.id }).catch(() => undefined);
+        })
+        .catch((reason) => {
+          if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not load chat history.");
+        });
+    };
 
     client.on("connect", () => {
       if (!active) return;
@@ -138,6 +213,7 @@ export function ChatRoom({
           return;
         }
         setConnection("ready");
+        if (kind === "ISSUE_WORK") client.emit("task:join", issueId, () => undefined);
       });
     });
     client.on("disconnect", () => {
@@ -152,24 +228,13 @@ export function ChatRoom({
     client.on("message:modified", (message) => { if (active && message.conversationId === conversationId) setMessages((current) => mergeMessages(current, [message])); });
     client.on("message:new", (message) => {
       if (!active || message.conversationId !== conversationId) return;
+      received.push(message.id);
       setMessages((current) => mergeMessages(current, [message]));
       if (document.visibilityState === "visible") void graphqlRequest(`mutation Read($id: ID!, $message: ID!) { markConversationRead(conversationId: $id, throughMessageId: $message) }`, { id: conversationId, message: message.id }).catch(() => undefined);
     });
 
-    const controller = new AbortController();
-    void graphqlRequest<HistoryResponse>(CHAT_QUERY, { conversationId, after: null }, controller.signal)
-      .then((response) => {
-        if (!active) return;
-        const history = response.messages.edges.map(({ node }) => toDisplayMessage(node));
-        setMessages((current) => mergeMessages(history, current));
-        setHasOlderMessages(response.messages.pageInfo.hasNextPage);
-        setHistoryCursor(response.messages.pageInfo.startCursor ?? null);
-        const latest = history.at(-1);
-        if (latest) void graphqlRequest(`mutation Read($id: ID!, $message: ID!) { markConversationRead(conversationId: $id, throughMessageId: $message) }`, { id: conversationId, message: latest.id }).catch(() => undefined);
-      })
-      .catch((reason) => {
-        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not load chat history.");
-      });
+    if (kind === "ISSUE_WORK") client.on("escrow:invalidate", () => { if (active) void loadLatest(); });
+    void loadLatest();
 
     return () => {
       active = false;
@@ -177,7 +242,7 @@ export function ChatRoom({
       if (client.connected) client.emit("conversation:leave", conversationId);
       client.disconnect();
     };
-  }, [issueId, conversationId, user, setError]);
+  }, [issueId, conversationId, kind, user, setError]);
 
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
@@ -202,7 +267,9 @@ export function ChatRoom({
       };
     }
     try {
+      const generation = historyGeneration.current;
       const response = await graphqlRequest<HistoryResponse>(CHAT_QUERY, { conversationId, after: historyCursor });
+      if (generation !== historyGeneration.current) { pendingScrollAdjustment.current = null; return; }
       const older = response.messages.edges.map(({ node }) => toDisplayMessage(node));
       setMessages((current) => mergeMessages(older, current));
       setHasOlderMessages(response.messages.pageInfo.hasNextPage);
@@ -215,14 +282,17 @@ export function ChatRoom({
     }
   }, [historyCursor, isLoadingHistory, conversationId, setError]);
 
-  const send = useCallback(async (event: FormEvent) => {
-    event.preventDefault();
-    if (connection !== "ready" || !socket?.connected || !user || (!content.trim() && !pendingFile) || isSending) return;
+  const send = useCallback(async (event?: FormEvent, dropped?: File) => {
+    event?.preventDefault();
+    const attached = dropped ?? pendingFile;
+    const text = dropped ? "" : content.trim();
+    if (connection !== "ready" || !socket?.connected || !user || (!text && !attached) || isSending) return;
     setIsSending(true);
     setError(null);
+    if (!dropped) setFileError(null);
     try {
-      const file = pendingFile ? await uploadFile(pendingFile, "CHAT", issueId, conversationId) : null;
-      const messageContent = file ? `Shared a file: ${pendingFile!.name}` : content.trim();
+      const file = attached ? await uploadFile(attached, "CHAT", issueId, conversationId) : null;
+      const messageContent = text || `Shared a file: ${attached!.name}`;
       await new Promise<void>((resolve, reject) => {
         const timeout = window.setTimeout(() => reject(new Error("Chat server did not confirm the message. Try again.")), 15000);
         socket.emit("message:send", {
@@ -238,12 +308,16 @@ export function ChatRoom({
           else resolve();
         });
       });
-      setContent("");
-      setPendingFile(null);
+      if (!dropped) {
+        setContent("");
+        setPendingFile(null);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+      }
       stickToBottom.current = true;
-      if (fileInputRef.current) fileInputRef.current.value = "";
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not send message.");
+      const fileReason = CHAT_FILE_ERRORS[(reason as { code?: string }).code ?? ""];
+      if (fileReason) setFileError(fileReason);
+      else setError(reason instanceof Error ? reason.message : "Could not send message.");
     } finally {
       setIsSending(false);
     }
@@ -252,10 +326,35 @@ export function ChatRoom({
   if (!user) return <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-5 text-sm text-[hsl(var(--foreground-muted))]">Connect your wallet to open task chat.</div>;
 
   const statusLabel = connection === "ready" ? "Room ready" : connection === "joining" ? "Joining room" : connection === "connecting" ? "Connecting" : "Reconnecting";
+  const canDrop = !readOnly && connection === "ready" && !isSending;
+  const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer.types).includes("Files");
+  const dropZone = (target: "attach" | "send") => ({
+    onDragOver: (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.dataTransfer.dropEffect = canDrop ? "copy" : "none";
+      if (canDrop) setDragTarget(target);
+    },
+    onDragLeave: (event: DragEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragTarget(null); },
+    onDrop: (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setDragTarget(null);
+      const file = event.dataTransfer.files[0];
+      if (!canDrop || !file) return;
+      const refused = !CHAT_FILE_TYPES.includes(uploadType(file) as never) ? CHAT_FILE_ERRORS.FILE_TYPE_NOT_ALLOWED : file.size > CHAT_MAX_FILE_SIZE_BYTES ? CHAT_FILE_ERRORS.FILE_TOO_LARGE : null;
+      setFileError(refused ?? (event.dataTransfer.files.length > 1 ? "Only one file can be sent at a time." : null));
+      if (refused) return;
+      if (target === "attach") setPendingFile(file);
+      else void send(undefined, file);
+    },
+  });
   const sendDisabled = readOnly || connection !== "ready" || isSending || (!content.trim() && !pendingFile);
 
   return (
-    <section className="overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] shadow-sm" aria-label="Task chat">
+    <section onDragOver={(event) => { if (hasFiles(event)) event.preventDefault(); }} onDrop={(event) => { if (hasFiles(event)) { event.preventDefault(); setDragTarget(null); } }} className="overflow-hidden rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] shadow-sm" aria-label="Task chat">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] px-4 py-3.5 sm:px-5">
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[hsl(var(--background-secondary))] text-sm font-semibold text-[hsl(var(--foreground-muted))]" aria-hidden="true">BR</span>
@@ -277,16 +376,23 @@ export function ChatRoom({
           const element = event.currentTarget;
           stickToBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 72;
         }}
-        className="h-[min(58vh,520px)] min-h-[300px] space-y-4 overflow-y-auto bg-[hsl(var(--background))] px-3 py-4 sm:px-5"
+        {...dropZone("send")}
+        className={`h-[min(58vh,520px)] min-h-[300px] space-y-4 overflow-y-auto bg-[hsl(var(--background))] px-3 py-4 sm:px-5 ${dragTarget === "send" ? "ring-2 ring-inset ring-[hsl(var(--primary))]" : ""}`}
+        aria-label="Messages"
         aria-live="polite"
         aria-relevant="additions text"
       >
-        {hasOlderMessages && <div className="text-center"><Button type="button" size="sm" variant="ghost" disabled={isLoadingHistory} onClick={() => void loadOlderMessages()}>{isLoadingHistory ? "Loading earlier messages…" : "Load earlier messages"}</Button></div>}
+        {hasOlderMessages && <div className="text-center"><Button type="button" size="sm" variant="ghost" disabled={isLoadingHistory} onClick={() => void loadOlderMessages()}><ChevronUp />{isLoadingHistory ? "Loading earlier messages…" : "Load earlier messages"}</Button></div>}
         {messages.length === 0 && <div className="flex min-h-[230px] flex-col items-center justify-center text-center"><span className="flex h-10 w-10 items-center justify-center rounded-full bg-[hsl(var(--card))] text-[hsl(var(--foreground-muted))]"><CircleHelp className="h-5 w-5" /></span><p className="mt-3 text-sm font-medium">No messages yet</p><p className="mt-1 max-w-xs text-xs leading-5 text-[hsl(var(--foreground-muted))]">Agree on scope, share progress and hand over the work here.</p></div>}
         {messages.map((message) => {
+          if (message.type === "SYSTEM") return (
+            <p key={message.id} data-message-type="SYSTEM" className="truncate px-4 text-center text-[11px] leading-5 text-[color:var(--ink-3)]">
+              <span>{message.content}</span> · <time dateTime={message.createdAt}>{formatMessageTime(message.createdAt)}</time>
+            </p>
+          );
           const own = message.senderId === user.id;
           return (
-            <article key={message.id} className={`flex items-end gap-2.5 ${own ? "justify-end" : "justify-start"}`}>
+            <article key={message.id} data-message-type={message.type} className={`flex items-end gap-2.5 ${own ? "justify-end" : "justify-start"}`}>
               {!own && <span className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[hsl(var(--card))] text-[10px] font-semibold text-[hsl(var(--foreground-muted))] ring-1 ring-[hsl(var(--border))]">
                 {message.senderAvatar ? <Image src={message.senderAvatar} alt="" width={28} height={28} unoptimized className="h-full w-full object-cover" /> : initials(message.senderName || "Member")}
               </span>}
@@ -297,9 +403,12 @@ export function ChatRoom({
                 </div>
                 <div className={`rounded-2xl px-3.5 py-2.5 ${own ? "rounded-br-md bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]" : "rounded-bl-md border border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--foreground))]"}`}>
                   <p className="whitespace-pre-wrap break-words text-sm leading-6">{message.content}</p>
-                  {message.fileUrl && <a className={`mt-2 flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs underline-offset-2 hover:underline ${own ? "border-current/25 bg-current/10" : "border-[hsl(var(--border))] text-[hsl(var(--foreground))]"}`} href={message.fileUrl} target="_blank" rel="noreferrer"><FileText className="h-4 w-4 shrink-0" /><span className="min-w-0 truncate">{message.fileName || "Open attachment"}</span></a>}
+                  {message.fileUrl && (message.fileMime && INLINE_IMAGE_TYPES.includes(message.fileMime) && !brokenImages.has(message.id)
+                    ? <button type="button" className="mt-2 block" onClick={(event) => { viewerOpener.current = event.currentTarget; setViewing(message); }} aria-label={`View ${message.fileName || "shared image"}`}><Image src={message.fileUrl} alt={message.fileName || "Shared image"} width={480} height={360} unoptimized onError={() => setBrokenImages((current) => new Set(current).add(message.id))} className="h-auto max-h-80 w-auto max-w-full rounded-lg object-contain" /></button>
+                    : <a className={`mt-2 flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs underline-offset-2 hover:underline ${own ? "border-current/25 bg-current/10" : "border-[hsl(var(--border))] text-[hsl(var(--foreground))]"}`} href={message.fileUrl} target="_blank" rel="noreferrer"><FileText className="h-4 w-4 shrink-0" /><span className="min-w-0 truncate">{message.fileName || "Open attachment"}</span>{message.fileSize != null && <span className="shrink-0 opacity-75">{formatFileSize(message.fileSize)}</span>}</a>)}
                   {message.wasModified && <p className={`mt-2 flex items-center gap-1 text-[10px] ${own ? "opacity-75" : "text-[hsl(var(--warning))]"}`}><ShieldCheck className="h-3 w-3" />Sensitive details masked</p>}
                 </div>
+                {!own && message.attachmentId && <FileReport attachmentId={message.attachmentId} />}
                 {own && <p className="mt-1 flex items-center justify-end gap-1 px-1 text-[10px] text-[hsl(var(--foreground-subtle))]"><Check className="h-3 w-3" />Sent</p>}
               </div>
             </article>
@@ -308,15 +417,30 @@ export function ChatRoom({
       </div>
 
       {readOnly ? <p className="border-t border-[hsl(var(--border))] bg-[hsl(var(--background-secondary))] px-4 py-3 text-xs text-[hsl(var(--foreground-muted))]">Read-only now. The bounty is complete, or a dispute is under review.</p> : <>
-        {pendingFile && <div className="flex items-center justify-between gap-3 border-t border-[hsl(var(--border))] px-4 py-2 text-xs text-[hsl(var(--foreground-muted))]"><span className="truncate">Attached: {pendingFile.name}</span><button type="button" onClick={() => { setPendingFile(null); if (fileInputRef.current) fileInputRef.current.value = ""; }} className="rounded p-1 hover:bg-[hsl(var(--background-secondary))]" aria-label="Remove attachment"><X className="h-3.5 w-3.5" /></button></div>}
-        <form onSubmit={send} className="flex items-end gap-2 border-t border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3 sm:gap-3 sm:p-4">
-          <input ref={fileInputRef} type="file" accept={CHAT_FILE_TYPES.join(",")} className="hidden" onChange={(event) => setPendingFile(event.target.files?.[0] ?? null)} aria-label="Attach file" />
-          <Button type="button" variant="ghost" size="icon" disabled={connection !== "ready" || isSending} onClick={() => fileInputRef.current?.click()} aria-label="Attach a file"><Paperclip className="h-4 w-4" /></Button>
-          <textarea value={content} onChange={(event) => setContent(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (!sendDisabled) event.currentTarget.form?.requestSubmit(); } }} rows={1} maxLength={4000} placeholder={connection === "ready" ? "Write a message…" : "Connecting to the private room…"} disabled={connection !== "ready"} className="min-h-10 max-h-28 flex-1 resize-y rounded-lg border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 py-2.5 text-sm outline-none focus:border-[hsl(var(--primary)/0.5)] disabled:cursor-not-allowed disabled:opacity-60" />
-          <Button type="submit" size="icon" disabled={sendDisabled} aria-label="Send message" title="Send message"><Send className="h-4 w-4" /></Button>
+        {(pendingFile || fileError) && <div className="flex items-center justify-between gap-3 border-t border-[hsl(var(--border))] px-4 py-2 text-xs text-[hsl(var(--foreground-muted))]">{previewUrl && pendingFile && <Image src={previewUrl} alt={`Preview of ${pendingFile.name}`} width={48} height={48} unoptimized className="h-12 w-12 shrink-0 rounded object-cover" />}<span className="min-w-0 flex-1">{pendingFile && <span className="block truncate">Attached: {pendingFile.name} · {formatFileSize(pendingFile.size)}</span>}{fileError && <span role="alert" className="block text-[color:var(--bad)]">{fileError}</span>}</span><button type="button" onClick={() => { setPendingFile(null); setFileError(null); if (fileInputRef.current) fileInputRef.current.value = ""; }} className="rounded p-1 hover:bg-[hsl(var(--background-secondary))]" aria-label="Remove attachment"><X className="h-3.5 w-3.5" /></button></div>}
+        <form onSubmit={send} {...dropZone("attach")} className={`flex items-end gap-2 border-t border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3 sm:gap-3 sm:p-4 ${dragTarget === "attach" ? "ring-2 ring-inset ring-[hsl(var(--primary))]" : ""}`}>
+          <input ref={fileInputRef} type="file" accept={CHAT_FILE_TYPES.join(",")} className="hidden" onChange={(event) => { setPendingFile(event.target.files?.[0] ?? null); setFileError(null); }} aria-label="Attach file" />
+          <Button type="button" variant="ghost" size="icon" disabled={connection !== "ready" || isSending} onClick={() => fileInputRef.current?.click()} aria-label="Attach a file"><Paperclip /></Button>
+          <textarea value={content} onChange={(event) => setContent(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (!sendDisabled) event.currentTarget.form?.requestSubmit(); } }} rows={1} maxLength={4000} placeholder={connection === "ready" ? "Write a message…" : "Connecting to the private room…"} disabled={connection !== "ready"} className="min-h-10 max-h-28 flex-1 resize-none overflow-y-auto field-sizing-content rounded-lg border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 py-2.5 text-sm outline-none focus:border-[hsl(var(--primary)/0.5)] disabled:cursor-not-allowed disabled:opacity-60" />
+          <Button type="submit" size="icon" disabled={sendDisabled} aria-label="Send message" title="Send message"><Send /></Button>
         </form>
-        <p className="px-4 pb-3 text-[10px] text-[hsl(var(--foreground-subtle))]">Press Enter to send · Shift + Enter for a new line</p>
+        <p className="px-4 pb-3 text-[10px] text-[hsl(var(--foreground-subtle))]">{dragTarget ? "Drop on the message box to attach · drop on the messages to send now" : "Press Enter to send · Shift + Enter for a new line"}</p>
       </>}
+      <Dialog.Root open={Boolean(viewing)} onOpenChange={(open) => { if (!open) setViewing(null); }}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/80" />
+          <Dialog.Content aria-describedby={undefined} onCloseAutoFocus={(event) => { event.preventDefault(); viewerOpener.current?.focus(); }} className="fixed left-1/2 top-1/2 z-50 flex max-h-[95vh] max-w-[95vw] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-xl bg-[hsl(var(--card))] p-4 shadow-2xl">
+            <div className="flex items-center justify-between gap-3">
+              <Dialog.Title className="min-w-0 truncate text-sm font-medium">{viewing?.fileName || "Shared image"}</Dialog.Title>
+              <div className="flex shrink-0 items-center gap-2 text-xs">
+                <a href={viewing?.fileUrl} download={viewing?.fileName} className="underline-offset-2 hover:underline">Download</a>
+                <Dialog.Close className="rounded p-1 hover:bg-[hsl(var(--background-secondary))]" aria-label="Close image"><X className="h-4 w-4" /></Dialog.Close>
+              </div>
+            </div>
+            {viewing?.fileUrl && <Image src={viewing.fileUrl} alt={viewing.fileName || "Shared image"} width={1600} height={1200} unoptimized className="h-auto max-h-[80vh] w-auto max-w-[90vw] object-contain" />}
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </section>
   );
 }

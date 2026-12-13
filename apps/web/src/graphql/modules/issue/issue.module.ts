@@ -1,3 +1,4 @@
+import { sourceReleased } from "@bloody-roar/shared/source-security";
 // apps/web/src/graphql/modules/issue/issue.module.ts
 // Issue / Bounty module — Homepage backend (B-1 · B-2 · B-3)
 // - issues(query): filter + sort + cursor pagination
@@ -666,16 +667,19 @@ const PUBLISH_BLOCK_MESSAGES = {
   NOT_FOUND: "Bounty not found",
   ISSUE_NOT_DRAFT: "This bounty is already published",
   ISSUE_EXPIRED: "This bounty has expired. Change its expiry date before publishing",
+  DELIVERY_DEADLINE_PASSED: "The delivery deadline has passed. Change it before publishing",
+  SOURCE_SECURITY_PENDING: "Review and complete source security checks before publishing",
 } as const;
 
 export function publishBlockReason(
-  issue: { clientId: string; isDraft: boolean; expiresAt: Date | null },
+  issue: { clientId: string; isDraft: boolean; expiresAt: Date | null; deliveryDeadline: Date | null },
   userId: string | undefined,
   now: Date,
 ): keyof typeof PUBLISH_BLOCK_MESSAGES | null {
   if (issue.clientId !== userId) return "NOT_FOUND";
   if (!issue.isDraft) return "ISSUE_NOT_DRAFT";
   if (issue.expiresAt && issue.expiresAt <= now) return "ISSUE_EXPIRED";
+  if (issue.deliveryDeadline && issue.deliveryDeadline <= now) return "DELIVERY_DEADLINE_PASSED";
   return null;
 }
 
@@ -687,11 +691,16 @@ builder.mutationField("publishIssue", (t) =>
     resolve: async (_root, args, ctx) => {
       const user = requireAuth(ctx);
       const id = String(args.id);
-      const issue = await ctx.db.issue.findUnique({ where: { id }, select: { clientId: true, isDraft: true, expiresAt: true } });
-      const reason = issue ? publishBlockReason(issue, user.id, new Date()) : "NOT_FOUND";
-      if (reason) throw gqlError(PUBLISH_BLOCK_MESSAGES[reason], reason);
-      const published = await ctx.db.issue.updateMany({ where: { id, clientId: user.id, isDraft: true }, data: { isDraft: false, publishedAt: new Date() } });
-      if (published.count !== 1) throw gqlError(PUBLISH_BLOCK_MESSAGES.ISSUE_NOT_DRAFT, "ISSUE_NOT_DRAFT");
+      await ctx.db.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM issues WHERE id = ${id} FOR UPDATE`;
+        const issue = await tx.issue.findUnique({ where: { id }, select: { clientId: true, isDraft: true, expiresAt: true, deliveryDeadline: true } });
+        const reason = issue ? publishBlockReason(issue, user.id, new Date()) : "NOT_FOUND";
+        if (reason) throw gqlError(PUBLISH_BLOCK_MESSAGES[reason], reason);
+        const source = await tx.sourceSnapshot.findUnique({ where: { issueId: id } });
+        if (source && !sourceReleased(source)) throw gqlError(PUBLISH_BLOCK_MESSAGES.SOURCE_SECURITY_PENDING, "SOURCE_SECURITY_PENDING");
+        const published = await tx.issue.updateMany({ where: { id, clientId: user.id, isDraft: true }, data: { isDraft: false, publishedAt: new Date() } });
+        if (published.count !== 1) throw gqlError(PUBLISH_BLOCK_MESSAGES.ISSUE_NOT_DRAFT, "ISSUE_NOT_DRAFT");
+      });
       detectSimilarIssuesInBackground(ctx.db, id, user);
       return ctx.db.issue.findUniqueOrThrow({ where: { id }, include: ISSUE_INCLUDE });
     },
@@ -763,16 +772,22 @@ builder.mutationField("updateIssue", (t) =>
       const deadline =
         input.deliveryDeadline != null ? new Date(input.deliveryDeadline) : current.deliveryDeadline;
 
-      // Sửa thực chất (ngân sách, token, deadline, repo) làm tăng termsVersion (BE-16)
+      const description = input.description === undefined
+        ? undefined
+        : (await guardMessage(input.description, { issueId: current.id })).content;
+      const categoryChanged = input.category !== undefined && input.category !== current.category;
       const material =
         bountyRaw !== issueBountyRaw(current) ||
         (input.tokenId !== undefined && input.tokenId !== current.tokenId) ||
         deadline?.getTime() !== current.deliveryDeadline?.getTime() ||
-        (input.githubRepo !== undefined && input.githubRepo !== current.githubRepo);
+        (input.githubRepo !== undefined && input.githubRepo !== current.githubRepo) ||
+        (input.title !== undefined && input.title !== current.title) ||
+        (description !== undefined && description !== current.description) ||
+        categoryChanged;
 
       const updateData: Prisma.IssueUncheckedUpdateManyInput = {};
       if (input.title !== undefined) updateData.title = input.title;
-      if (input.description !== undefined) updateData.description = (await guardMessage(input.description, { issueId: current.id })).content;
+      if (description !== undefined) updateData.description = description;
       if (input.category !== undefined) updateData.category = input.category;
       if (input.bountyAmount !== undefined)
         updateData.bountyAmount = formatTokenAmount(bountyRaw, token.decimals);
@@ -785,12 +800,24 @@ builder.mutationField("updateIssue", (t) =>
       if (input.githubRepo !== undefined) updateData.githubRepo = input.githubRepo;
       if (material) updateData.termsVersion = { increment: 1 };
 
-      const updated = await ctx.db.issue.updateMany({
-        where: { id: current.id, clientId: user.id, status: IssueStatus.OPEN },
+      const update = {
+        where: { id: current.id, clientId: user.id, status: IssueStatus.OPEN, termsVersion: current.termsVersion, updatedAt: current.updatedAt },
         data: updateData,
-      });
-      if (updated.count !== 1)
+      };
+      const updated = categoryChanged
+        ? await ctx.db.$transaction(async (tx) => {
+            const result = await tx.issue.updateMany(update);
+            if (result.count === 1) {
+              await tx.testCase.updateMany({ where: { issueId: current.id }, data: { isApproved: false } });
+            }
+            return result;
+          })
+        : await ctx.db.issue.updateMany(update);
+      if (updated.count !== 1) {
+        const latest = await ctx.db.issue.findUnique({ where: { id: current.id }, select: { status: true } });
+        if (latest?.status === IssueStatus.OPEN) throw gqlError("This bounty changed in another tab. Refresh and try again.", "CONFLICT");
         throw gqlError("This bounty was just taken and can no longer be edited", "ISSUE_NOT_EDITABLE");
+      }
       return ctx.db.issue.findUniqueOrThrow({
         where: { id: current.id },
         include: ISSUE_INCLUDE,

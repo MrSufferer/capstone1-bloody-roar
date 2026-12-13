@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 
 // Rebuilds a developer's off-chain reputation from reviews and completed work, inside the caller's transaction.
 export async function recalcReputation(tx: Prisma.TransactionClient, userId: string): Promise<void> {
-  const ratings = await tx.review.aggregate({ where: { developerId: userId }, _avg: { rating: true } });
+  const ratings = await tx.review.aggregate({ where: { developerId: userId }, _sum: { rating: true }, _count: true });
   const completedTaskCount = await tx.issue.count({
     where: {
       developerId: userId,
@@ -20,9 +20,10 @@ export async function recalcReputation(tx: Prisma.TransactionClient, userId: str
       ],
     },
   });
-  const average = ratings._avg.rating ?? 0;
+  const total = ratings._sum.rating ?? 0;
+  const reputationScore = ratings._count ? Math.round(total * 100 / ratings._count) / 100 : 0;
   await tx.user.update({
     where: { id: userId },
-    data: { reputationScore: Math.round(average * 100) / 100, completedTaskCount, disputesLost },
+    data: { reputationScore, completedTaskCount, disputesLost },
   });
 }

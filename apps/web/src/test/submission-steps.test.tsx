@@ -17,17 +17,21 @@ vi.mock("socket.io-client", () => ({ io: () => ({ emit: vi.fn(), on: vi.fn(), di
 vi.mock("../components/issues/source-panel", () => ({ SourcePanel: () => null }));
 vi.mock("../components/issues/test-case-panel", () => ({ TestCasePanel: () => null }));
 vi.mock("../components/issues/test-run-panel", () => ({
-  TestRunPanel: ({ onPassed }: { onPassed?: (passed: boolean) => void }) => <button type="button" onClick={() => onPassed?.(true)}>Simulate passing run</button>,
+  TestRunPanel: ({ onPassed, submissionId }: { submissionId?: string; onPassed?: (passed: boolean) => void }) => submissionId === "old" ? <p>Some checks failed</p> : <button type="button" onClick={() => onPassed?.(true)}>Simulate passing run</button>,
 }));
 vi.mock("../components/marketplace/issue-comments", () => ({ IssueComments: () => null }));
 vi.mock("../components/chat/chat-room", () => ({ IssueChatRoom: () => null }));
 
 const person = (id: string) => ({ id, name: id, walletAddress: "0x2222222222222222222222222222222222222222", reputationScore: 0, isGithubVerified: false });
-const prepared = { intentId: "intent", method: "submitWork", contractAddress: "0xescrow", data: "0x", value: "0" };
+const prepared = { expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(), intentId: "intent", method: "submitWork", contractAddress: "0xescrow", data: "0x", value: "0" };
 let drafts: number;
+let expiresAt: string;
+let intentStatus: string;
 
 beforeEach(() => {
   drafts = 0;
+  expiresAt = prepared.expiresAt;
+  intentStatus = "SUBMITTED";
   send.mockReset();
   send.mockResolvedValue(undefined);
   request.mockReset();
@@ -41,14 +45,14 @@ beforeEach(() => {
       viewerSubmissions: [],
     } };
     if (query.includes("mutation CreateDraft")) { drafts += 1; return { createSubmissionDraft: { id: `draft-${drafts}` } }; }
-    if (query.includes("mutation PrepareSubmit")) return { prepareSubmitWork: prepared };
+    if (query.includes("mutation PrepareSubmit")) return { prepareSubmitWork: { ...prepared, expiresAt } };
     if (query.includes("TaskSubmissions")) return { submissions: [] };
-    if (query.includes("MyTransactions")) return { myTransactions: [{ ...prepared, id: "intent", status: "SUBMITTED", txHash: "0xabc", failureReason: null }] };
+    if (query.includes("MyTransactions")) return { myTransactions: [{ ...prepared, id: "intent", status: intentStatus, txHash: "0xabc", failureReason: null }] };
     if (query.includes("UnreadMessages")) return { unreadMessageCount: 0 };
     return {};
   });
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); });
 
 async function openDelivery() {
   await act(async () => { render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><IssueDetailView issueId="issue" /></QueryClientProvider>); });
@@ -94,4 +98,72 @@ describe("developer submission steps (US-39)", () => {
     expect(send).toHaveBeenCalledWith([prepared], expect.any(Function), session.user.walletAddress);
     expect(await screen.findByText("Sent")).toBeInTheDocument();
   });
+
+  async function prepareDelivery() {
+    const form = await openDelivery();
+    await act(async () => { fireEvent.click(within(form).getByRole("button", { name: "Save draft to run tests" })); });
+    await act(async () => { fireEvent.click(within(form).getByRole("button", { name: "Simulate passing run" })); });
+    await act(async () => { fireEvent.click(within(form).getByRole("button", { name: "Prepare submission" })); });
+    return form;
+  }
+
+  it("does not sign a prepared call that has expired and asks to prepare again", async () => {
+    expiresAt = new Date(Date.now() - 1000).toISOString();
+    const form = await prepareDelivery();
+    await act(async () => { fireEvent.click(within(form).getByRole("button", { name: "Submit for review" })); });
+    expect(send).not.toHaveBeenCalled();
+    expect(within(form).getByRole("button", { name: "Prepare submission" })).toBeEnabled();
+  });
+
+  it("unlocks Prepare after a failed send", async () => {
+    send.mockRejectedValue(new Error("User rejected the request."));
+    const form = await prepareDelivery();
+    await act(async () => { fireEvent.click(within(form).getByRole("button", { name: "Submit for review" })); });
+    expect(within(form).getByRole("button", { name: "Prepare submission" })).toBeEnabled();
+    expect(within(form).getByRole("button", { name: "Submit for review" })).toBeDisabled();
+    expect(screen.queryByTestId("transaction-status")).toBeNull();
+  });
+
+  it("shows Failed when a sent transaction reverts", async () => {
+    intentStatus = "FAILED";
+    send.mockImplementation(async (_calls, record: (id: string, hash: string) => Promise<void>) => {
+      await record("intent", "0xabc");
+      throw new Error("The transaction failed on-chain.");
+    });
+    const form = await prepareDelivery();
+    await act(async () => { fireEvent.click(within(form).getByRole("button", { name: "Submit for review" })); });
+    expect(await screen.findByText("Failed")).toBeInTheDocument();
+  });
+
+  it("restores the selected tab after a reload", async () => {
+    await openDelivery();
+    cleanup();
+    await act(async () => { render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><IssueDetailView issueId="issue" /></QueryClientProvider>); });
+    expect(await screen.findByRole("tab", { name: /delivery/i })).toHaveAttribute("aria-selected", "true");
+  });
+});
+
+it("groups earlier test drafts separately from the first submitted delivery", async () => {
+  const submissions = [
+    { id: "sent", status: "SUBMITTED", deliveryHash: "0xabc", onChain: true },
+    { id: "current", status: "DRAFT", deliveryHash: "0x123", onChain: false },
+    { id: "old", status: "SUPERSEDED", deliveryHash: "0x456", onChain: false },
+    { id: "older", status: "SUPERSEDED", deliveryHash: "0x789", onChain: false },
+  ];
+  const handler = request.getMockImplementation()!;
+  request.mockImplementation(async (query: string) => {
+    const result = await handler(query);
+    if (result.issue) result.issue.viewerSubmissions = submissions;
+    if (query.includes("TaskSubmissions")) return { submissions };
+    return result;
+  });
+  await openDelivery();
+  expect(screen.getAllByText(/^Delivery v/).map(node => node.textContent)).toEqual(["Delivery v1"]);
+  const summary = screen.getByText((_, element) => element?.tagName === "SUMMARY" && element.textContent === "Earlier test drafts (3)");
+  expect(summary).toHaveClass("cursor-pointer", "text-sm", "text-[var(--ink-2)]");
+  expect(summary.querySelector(".mono")).toHaveTextContent("3");
+  const details = summary.closest("details")!;
+  expect(details).not.toHaveAttribute("open");
+  expect(within(details).getAllByText("Test draft")).toHaveLength(3);
+  expect(within(details).getByText("Some checks failed")).not.toBeVisible();
 });

@@ -19,6 +19,7 @@ builder.queryField("hello", (t) =>
 // -----------------------------------------------------------------------
 
 // Sprint 1+: uncomment as modules are built
+import "./modules/credential/credential.module";
 import "./modules/user/user.module";
 import "./modules/issue/issue.module";
 import "./modules/issue/issue-comment.module";
@@ -26,6 +27,7 @@ import "./modules/application/application.module";
 import "./modules/submission/submission.module";
 import "./modules/submission/draft.module";
 import "./modules/ai/ai.module";
+import "./modules/ai/bug-probes.module";
 import "./modules/escrow/escrow.module";
 import "./modules/escrow/reservation.module";
 import "./modules/escrow/select.module";

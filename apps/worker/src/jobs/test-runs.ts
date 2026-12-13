@@ -1,14 +1,25 @@
+import { observeSourceSecurity } from "../runner/source-security";
+import { sourceReleased } from "@bloody-roar/shared/source-security";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { createNotificationIdempotent } from "@bloody-roar/database";
 import { executableCases, submissionPatch, testBundleSha256 } from "@bloody-roar/shared/test-runner";
+import { scanAndMask } from "@bloody-roar/shared/ai/scanner";
+import { classifyFailure } from "@bloody-roar/shared/test-verdict";
 import { sensitiveSourceFile } from "@bloody-roar/shared/source-privacy";
 import { readAttachment } from "../storage";
-import { runInSandbox } from "../runner/sandbox";
+import { dependencyCacheDir, runInSandbox } from "../runner/sandbox";
 import { notifyNotificationCreated } from "../indexer/notify";
 import type { Job } from "../runtime/scheduler";
+
+const testRunBody: Record<string, string> = {
+  passed: "All automated checks passed.",
+  failed: "Some automated checks failed. Open the bounty to see which ones.",
+  error: "The automated checks could not run. Open the bounty to see the log.",
+  timeout: "The automated checks took too long and were stopped.",
+};
 
 export const testRunsJob: Job = {
   name: "test-runs", everyMs: 5_000,
@@ -25,7 +36,7 @@ export const testRunsJob: Job = {
     try {
       const source = await db.sourceSnapshot.findUnique({ where: { issueId: run.issueId } });
       const cases = await executableCases(db, run.issueId, run.kind === "SUBMISSION");
-      if (!source?.storagePath || !source.framework || source.status !== "READY") throw new Error("Source is not ready");
+      if (!source?.storagePath || !source.framework || source.status !== "READY" || !sourceReleased(source)) throw new Error("Source is not ready");
       if (!cases.length || testBundleSha256(cases) !== run.bundleSha256) throw new Error("Criteria changed");
       if (createHash("sha256").update(await readFile(source.storagePath)).digest("hex") !== source.sha256) throw new Error("Source checksum mismatch");
       let patchPath: string | undefined;
@@ -45,7 +56,7 @@ export const testRunsJob: Job = {
         }
         patchPath = path.join(temp, "submission.patch"); await writeFile(patchPath, bytes);
       }
-      const result = await runInSandbox({ snapshotPath: source.storagePath, ...(patchPath ? { patchPath } : {}), files: cases.map((c) => ({ id: c.id, path: c.testFilePath ?? "", code: c.testCode! })), framework: source.framework, installCommand: source.installCommand ?? "" });
+      const result = await runInSandbox({ onSecurityReport: observeSourceSecurity(db, source), snapshotPath: source.storagePath, ...(patchPath ? { patchPath } : { cacheDir: dependencyCacheDir(config.snapshotDir, source.sha256!, source.framework) }), files: cases.map((c) => ({ id: c.id, path: c.testFilePath ?? "", code: c.testCode! })), framework: source.framework, installCommand: source.installCommand ?? "" });
       await db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM issues WHERE id = ${run.issueId} FOR UPDATE`;
         const currentSource = await tx.sourceSnapshot.findUnique({ where: { issueId: run.issueId } });
@@ -55,19 +66,26 @@ export const testRunsJob: Job = {
         if (!changed.count) return;
         if (run.kind === "BASE_CHECK") {
           for (const item of cases) {
-            const status = result.status === "error" || result.status === "timeout" ? null : result.results.find((r) => r.testCaseId === item.id && r.message !== "No result")?.status ?? null;
-            await tx.testCase.update({ where: { id: item.id }, data: { baseStatus: status } });
+            const verdict = result.results.find((r) => r.testCaseId === item.id);
+            const status = result.status === "error" || result.status === "timeout" ? null : verdict?.status ?? null;
+            await tx.testCase.update({ where: { id: item.id }, data: {
+              baseStatus: status,
+              baseFailureKind: status === "failed" ? classifyFailure(verdict?.message) : null,
+            } });
           }
         }
         const issue = await tx.issue.findUniqueOrThrow({ where: { id: run.issueId }, select: { clientId: true, developerId: true } });
         const userId = run.kind === "BASE_CHECK" ? issue.clientId : issue.developerId;
         if (userId) {
-          const notification = await createNotificationIdempotent(tx, { userId, type: "TEST_RUN_FINISHED", title: "Test run finished", body: `${run.kind}: ${result.status}`, link: `/issues/${run.issueId}`, dedupeKey: `test-run:${run.id}`, data: { issueId: run.issueId, testRunId: run.id } });
+          const notification = await createNotificationIdempotent(tx, { userId, type: "TEST_RUN_FINISHED", title: run.kind === "SUBMISSION" ? "Checks finished on the submitted work" : "Checks finished on the source code", body: testRunBody[result.status] ?? "The automated checks finished.", link: `/issues/${run.issueId}`, dedupeKey: `test-run:${run.id}`, data: { issueId: run.issueId, testRunId: run.id } });
           if (notification) await notifyNotificationCreated(tx, { userId, id: notification.id });
         }
       });
     } catch (error) {
-      await db.testRun.updateMany({ where: { id: run.id, status: "RUNNING" }, data: { status: "ERROR", log: String(error instanceof Error ? error.message : error).slice(-20_000), finishedAt: now() } });
+      const message = String(error instanceof Error ? error.message : error);
+      const known = /^(?:Source is not ready|Criteria changed|Source checksum mismatch|Draft changed|No patch file|Patch checksum mismatch|Criteria or source changed|PATCH_CONTAINS_SECRET [\w:-]+)$/.test(message);
+      if (!known) log.warn({ runId: run.id, error: scanAndMask(message).content.slice(0, 4000) }, "Test run failed");
+      await db.testRun.updateMany({ where: { id: run.id, status: "RUNNING" }, data: { status: "ERROR", log: known ? message : "The test run could not finish. Try again.", finishedAt: now() } });
     } finally { await rm(temp, { recursive: true, force: true }); }
   },
 };

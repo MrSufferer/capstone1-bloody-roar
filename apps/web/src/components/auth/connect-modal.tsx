@@ -2,10 +2,10 @@
 "use client";
 
 import { toast } from "@/lib/toast";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { X, AlertCircle } from "lucide-react";
+import { X, AlertCircle, RotateCw, Wallet, LogIn } from "lucide-react";
 import { WolfLogo } from "@/components/ui/wolf-logo";
 import { WalletLogo } from "./wallet-icons";
 import { useAuthStore } from "../../lib/store/use-auth-store";
@@ -48,6 +48,42 @@ export function ConnectModal({ isOpen, onClose }: ConnectModalProps) {
     });
     return () => { active = false; };
   }, [activeTab, error, googleWallet, isOpen, setStatus]);
+
+  const isProcessing =
+    status === "connecting" || status === "signing" || status === "requesting_nonce" || status === "verifying" || status === "authenticated";
+  const isGoogleSignIn = isProcessing && activeTab === "social";
+
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef({ onClose, busy: false });
+  closeRef.current = { onClose, busy: isProcessing };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = dialogRef.current;
+    const focusable = () => [...(dialog?.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex='-1'])") ?? [])];
+    (focusable()[0] ?? dialog)?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !closeRef.current.busy) return closeRef.current.onClose();
+      if (event.key !== "Tab") return;
+      const items = focusable();
+      const first = items[0];
+      const last = items.at(-1);
+      if (!first || !last) return event.preventDefault();
+      if (!dialog?.contains(document.activeElement) || (event.shiftKey && document.activeElement === first)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      opener?.focus();
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -114,9 +150,6 @@ export function ConnectModal({ isOpen, onClose }: ConnectModalProps) {
     setStatus("idle");
   };
 
-  const isProcessing =
-    status === "connecting" || status === "signing" || status === "requesting_nonce" || status === "verifying" || status === "authenticated";
-  const isGoogleSignIn = isProcessing && activeTab === "social";
   const isGoogleConfigured = googleWallet?.isInAppConfigured();
 
   const isMetaMaskDetected = typeof window !== "undefined" && Boolean((window as unknown as { ethereum?: { isMetaMask?: boolean } }).ethereum?.isMetaMask);
@@ -129,13 +162,13 @@ export function ConnectModal({ isOpen, onClose }: ConnectModalProps) {
       onClick={(e) => {
         if (e.target === e.currentTarget && !isProcessing) onClose();
       }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && !isProcessing) onClose();
-      }}
     >
       <div
         className="modal animate-fade-in"
+        ref={dialogRef}
         role="dialog"
+        aria-modal="true"
+        tabIndex={-1}
         aria-labelledby="login-t"
         data-testid="connect-modal"
       >
@@ -187,7 +220,7 @@ export function ConnectModal({ isOpen, onClose }: ConnectModalProps) {
                   <p style={{ color: "var(--ink-2)", fontSize: "12.5px" }}>
                     Sign the one-time SIWE message in {selectedWallet?.name || "your wallet"}. No gas fee is charged.
                   </p>
-                  <button type="button" onClick={handleBack} className="btn btn-g btn-sm" style={{ alignSelf: "flex-start" }}>
+                  <button type="button" onClick={handleBack} className="btn btn-g btn-sm" style={{ alignSelf: "flex-start" }}><X aria-hidden="true" />
                     Cancel
                   </button>
                 </div>
@@ -225,7 +258,7 @@ export function ConnectModal({ isOpen, onClose }: ConnectModalProps) {
                     onClick={handleBack}
                     className="btn btn-o btn-sm"
                     style={{ alignSelf: "flex-start" }}
-                  >
+                  ><RotateCw aria-hidden="true" />
                     Try again
                   </button>
                 </div>
@@ -242,7 +275,7 @@ export function ConnectModal({ isOpen, onClose }: ConnectModalProps) {
                   aria-selected={activeTab === "web3"}
                   className={activeTab === "web3" ? "on" : ""}
                   onClick={() => setActiveTab("web3")}
-                >
+                ><Wallet aria-hidden="true" />
                   Wallet
                 </button>
                 <button
@@ -252,7 +285,7 @@ export function ConnectModal({ isOpen, onClose }: ConnectModalProps) {
                   aria-selected={activeTab === "social"}
                   className={activeTab === "social" ? "on" : ""}
                   onClick={() => setActiveTab("social")}
-                >
+                ><LogIn aria-hidden="true" />
                   Google
                 </button>
               </div>
@@ -320,6 +353,7 @@ export function ConnectModal({ isOpen, onClose }: ConnectModalProps) {
                     onClick={handleGoogleSignIn}
                     disabled={!isGoogleConfigured}
                   >
+                    <LogIn aria-hidden="true" />
                     Continue with Google
                   </button>
                   <p className="how">

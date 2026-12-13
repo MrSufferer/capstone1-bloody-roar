@@ -49,7 +49,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("patch secret scan", () => {
     userId = (await prisma.user.create({ data: { walletAddress: randomUUID() } })).id;
     tokenId = (await prisma.token.create({ data: { name: "Scan", symbol: "SCAN", address: randomUUID(), chainId: 31337, decimals: 6 } })).id;
     issueId = (await prisma.issue.create({ data: { title: "Patch scan", description: "test", clientId: userId, developerId: userId, category: "BUG_FIX", bountyAmount: 1, tokenId } })).id;
-    await prisma.sourceSnapshot.create({ data: { issueId, status: "READY", framework: "VITEST", storagePath: snapshotPath, sha256: createHash("sha256").update(snapshot).digest("hex") } });
+    await prisma.sourceSnapshot.create({ data: { issueId, status: "READY", securityStatus: "PASSED", contentHash: "b".repeat(64), securityReport: { version: "a".repeat(64), contentHash: "b".repeat(64), complete: true, findings: [], engines: { gitleaks: "fixture", clamav: "fixture" }, issues: [], scanMs: 1 }, framework: "VITEST", storagePath: snapshotPath, sha256: createHash("sha256").update(snapshot).digest("hex") } });
     const locked = await prisma.testCase.create({ data: { issueId, title: "locked", description: "test", given: "base", when: "patch", then: "pass", isApproved: true, testFilePath: "__bloodyroar__/locked.test.ts", testCode: "locked test" } });
     bundleSha256 = testBundleSha256([locked]);
     submissionId = (await prisma.submission.create({ data: { issueId, developerId: userId, status: "DRAFT" } })).id;
@@ -103,6 +103,15 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("patch secret scan", () => {
     await testRunsJob.run(context());
     expect(sandboxRun).toHaveBeenCalledTimes(1);
     expect(await prisma.testRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({ status: "PASSED" });
+  });
+
+  test("stores a short log when the sandbox throws and keeps the detail in the worker log", async () => {
+    sandboxRun.mockRejectedValueOnce(new Error("docker: cannot open /srv/worker/snapshots/source.tar.gz"));
+    const run = await queuePatch("+export const sum = (a, b) => a + b;\n");
+    await testRunsJob.run(context());
+    const recorded = await prisma.testRun.findUniqueOrThrow({ where: { id: run.id } });
+    expect(recorded).toMatchObject({ status: "ERROR", log: "The test run could not finish. Try again." });
+    expect(JSON.stringify(warnings)).toContain("/srv/worker/snapshots");
   });
 
   test("a clean patch still runs and records its sandbox result", async () => {
