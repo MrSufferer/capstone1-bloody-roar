@@ -197,7 +197,16 @@ builder.mutationField("generateTestCases", (t) =>
         if (completionOutputFailure(completion.finishReason)) throw gqlError("The AI did not finish the acceptance criteria. Try again.", "AI_INVALID_RESPONSE");
         const generated = GeneratedCasesSchema.parse(parseAIJson(completion.text));
         if (criteria.length) {
-          const covered = new Set(generated.testCases.flatMap(item => [...item.description.matchAll(/\bAC\s*(\d+)\b/gi)].map(match => Number(match[1]))));
+          const covered = new Set<number>();
+          for (const item of generated.testCases) {
+            for (const match of item.description.matchAll(/\bAC\s*(\d+(?:\s*(?:,|&|and|to|-|–)\s*(?:AC\s*)?\d+)*)/gi)) {
+              for (const numbers of match[1]!.matchAll(/(\d+)(?:\s*(?:-|–|to)\s*(?:AC\s*)?(\d+))?/gi)) {
+                const start = Math.max(1, Number(numbers[1]));
+                const end = Math.min(criteria.length, Number(numbers[2] ?? numbers[1]));
+                for (let index = start; index <= end; index++) covered.add(index);
+              }
+            }
+          }
           const missing = criteria.map((_, index) => index + 1).filter(index => !covered.has(index));
           if (missing.length) throw gqlError(`The AI skipped acceptance criteria ${missing.join(", ")}. Try again.`, "AI_INVALID_RESPONSE");
         }

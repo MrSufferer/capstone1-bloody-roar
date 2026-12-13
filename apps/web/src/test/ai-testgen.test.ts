@@ -58,26 +58,38 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("generateTestCases concurrent ch
 });
 
 // Calls a mutation resolver directly; the GraphQL engine instance differs between test and schema modules.
-function callGenerate(db: unknown) {
+function callGenerate(db: unknown, user = client) {
   const field = schema.getMutationType()?.getFields().generateTestCases;
   if (!field?.resolve) throw new Error("no resolver for generateTestCases");
-  return field.resolve({} as never, { issueId: "issue-1" }, { db, user: client } as never, {} as never);
+  return field.resolve({} as never, { issueId: "issue-1" }, { db, user } as never, {} as never);
 }
 
 describe("generateTestCases context (AI-10)", () => {
-  it.each([false, true])("requires all acceptance criteria before saving drafts, complete: %s", async (complete) => {
+  it.each([
+    ["AC 1", "AC 3", 2],
+    ["AC 1, AC 2", "AC 3", null],
+    ["AC 1, 2", "AC 3", null],
+    ["AC 1 and 2", "AC3", null],
+    ["AC 1-3", "AC 3", null],
+    ["AC 1-2", "AC 1", 3],
+    ["AC 1-999999", "AC 3", null],
+    ["AC 1 & 2", "AC 3", null],
+    ["AC 1–3", "AC 3", null],
+    ["AC 1 to 3", "AC 3", null],
+  ] as const)("requires complete coverage for %s and %s", async (first, second, missing) => {
+    const owner = { ...client, id: randomUUID() };
     completeAI.mockClear();
     completeAI.mockResolvedValueOnce({
       text: JSON.stringify({ testCases: [
-        { ...draft("Expired card"), description: complete ? "AC 1, AC 2: Decline the card and keep the cart." : "AC 1: Decline the expired card." },
-        { ...draft("Retry allowed"), description: "AC 3: Allow another payment attempt." },
-        { ...draft("Retry declined"), description: "ac3: Decline another expired card." },
+        { ...draft("Expired card"), description: `${first}: Decline the card and keep the cart.` },
+        { ...draft("Retry allowed"), description: `${second}: Allow another payment attempt.` },
+        { ...draft("Retry declined"), description: `${second.toLowerCase()}: Decline another expired card.` },
       ] }),
     });
     const created: Array<Record<string, unknown>> = [];
     const tx = {
       $queryRaw: vi.fn().mockResolvedValue([]),
-      issue: { findUnique: vi.fn().mockResolvedValue({ clientId: client.id, status: "OPEN" }), findUniqueOrThrow: vi.fn().mockResolvedValue({ termsVersion: 1 }) },
+      issue: { findUnique: vi.fn().mockResolvedValue({ clientId: owner.id, status: "OPEN" }), findUniqueOrThrow: vi.fn().mockResolvedValue({ termsVersion: 1 }) },
       fundingReservation: { findFirst: vi.fn().mockResolvedValue(null) },
       sourceSnapshot: { findUnique: vi.fn().mockResolvedValue(null) },
       testCase: {
@@ -96,7 +108,7 @@ describe("generateTestCases context (AI-10)", () => {
           Promise.resolve({
             id: "issue-1",
             termsVersion: 1,
-            clientId: "client-1",
+            clientId: owner.id,
             status: "OPEN",
             title: "Checkout",
             description: "Card payments for the checkout flow.\n\n## Acceptance criteria\n- Decline an expired card.\n- Keep the cart after a failed payment.\n- Allow another payment attempt.",
@@ -109,13 +121,13 @@ describe("generateTestCases context (AI-10)", () => {
       $transaction: vi.fn((run: (client: typeof tx) => unknown) => run(tx)),
     };
 
-    if (!complete) {
-      await expect(callGenerate(db)).rejects.toMatchObject({ extensions: { code: "AI_INVALID_RESPONSE" }, message: "The AI skipped acceptance criteria 2. Try again." });
+    if (missing) {
+      await expect(callGenerate(db, owner)).rejects.toMatchObject({ extensions: { code: "AI_INVALID_RESPONSE" }, message: `The AI skipped acceptance criteria ${missing}. Try again.` });
       expect(tx.testCase.deleteMany).not.toHaveBeenCalled();
       expect(created).toEqual([]);
       return;
     }
-    await callGenerate(db);
+    await callGenerate(db, owner);
 
     const userMessage = completeAI.mock.calls[0]?.[0].messages[1].content as string;
     expect(userMessage).toContain(repo);
