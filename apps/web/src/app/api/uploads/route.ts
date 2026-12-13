@@ -55,6 +55,12 @@ export async function POST(request: Request) {
   const fileName = typeof body?.fileName === "string" ? safeFileName(body.fileName) : "";
   const fileType = body?.fileType;
   const fileSize = body?.fileSize;
+  if (body?.purpose === "CHAT" && !CHAT_FILE_TYPES.includes(fileType as never)) {
+    return NextResponse.json({ error: "This file type can't be sent in chat", code: "FILE_TYPE_NOT_ALLOWED" }, { status: 400 });
+  }
+  if (body?.purpose === "CHAT" && Number(fileSize) > CHAT_MAX_FILE_SIZE_BYTES) {
+    return NextResponse.json({ error: "Chat files must be 10 MB or smaller", code: "FILE_TOO_LARGE" }, { status: 400 });
+  }
   if (
     !fileName ||
     typeof fileType !== "string" ||
@@ -78,12 +84,6 @@ export async function POST(request: Request) {
   }
   if (purpose === "CREDENTIAL" && (!["application/pdf", "image/png", "image/jpeg"].includes(fileType) || fileSize > AVATAR_MAX_BYTES)) {
     return NextResponse.json({ error: "Credential files must be a PDF, PNG or JPG up to 5 MB" }, { status: 400 });
-  }
-  if (purpose === "CHAT" && !CHAT_FILE_TYPES.includes(fileType as never)) {
-    return NextResponse.json({ error: "This file type can't be sent in chat", code: "FILE_TYPE_NOT_ALLOWED" }, { status: 400 });
-  }
-  if (purpose === "CHAT" && fileSize > CHAT_MAX_FILE_SIZE_BYTES) {
-    return NextResponse.json({ error: "Chat files must be 10 MB or smaller", code: "FILE_TOO_LARGE" }, { status: 400 });
   }
 
   // Delivery and evidence belong to one task; only its client or developer may attach them.
