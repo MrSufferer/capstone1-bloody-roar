@@ -154,7 +154,7 @@ test.skipIf(!process.env.TEST_DATABASE_URL)("runtime discoveries quarantine down
   }
 });
 
-test.skipIf(!process.env.TEST_DATABASE_URL)("runtime extraction failures revoke source release before dependencies or tests run", async () => {
+test.skipIf(!process.env.TEST_DATABASE_URL)("runtime extraction failures preserve source release without running dependencies or tests", async () => {
   const { observeSourceSecurity } = await import("../src/runner/source-security");
   const { runInSandbox } = await import("../src/runner/sandbox");
   const { sourceReleased } = await import("@bloody-roar/shared/source-security");
@@ -173,8 +173,8 @@ test.skipIf(!process.env.TEST_DATABASE_URL)("runtime extraction failures revoke 
       if (boundary === "dependencies") await expect(prepareDependencies({ ...input, cacheDir: path.join(root, "cache") })).rejects.toThrow();
       else expect((await runInSandbox({ ...input, installCommand: "", files: [{ id: "test", path: "__bloodyroar__/check.test.ts", code: 'throw new Error("MUST_NOT_EXECUTE")' }] })).status).toBe("error");
       const saved = await prisma.sourceSnapshot.findUniqueOrThrow({ where: { id: source.id } });
-      expect(saved).toMatchObject({ status: "FAILED", securityStatus: "INCOMPLETE", acknowledgement: null, context: null });
-      expect(sourceReleased(saved)).toBe(false);
+      expect(saved).toEqual(source);
+      expect(sourceReleased(saved)).toBe(true);
       expect(await readdir(path.join(root, "cache")).catch(() => [])).toEqual([]);
     }
   } finally {
@@ -185,7 +185,7 @@ test.skipIf(!process.env.TEST_DATABASE_URL)("runtime extraction failures revoke 
   }
 }, 120_000);
 
-test.skipIf(!process.env.TEST_DATABASE_URL)("runtime rescan preserves matching acknowledgement and revokes changed or incomplete reports", async () => {
+test.skipIf(!process.env.TEST_DATABASE_URL)("runtime rescan preserves matching acknowledgement and incomplete reports but revokes changed warnings", async () => {
   const { observeSourceSecurity } = await import("../src/runner/source-security");
   const { sourceReleased } = await import("@bloody-roar/shared/source-security");
   const wallet = randomUUID();
@@ -199,11 +199,12 @@ test.skipIf(!process.env.TEST_DATABASE_URL)("runtime rescan preserves matching a
     expect(sourceReleased(await prisma.sourceSnapshot.findUniqueOrThrow({ where: { id: source.id } }))).toBe(true);
     await expect(observeSourceSecurity(prisma, source)({ ...warning, version: "c".repeat(64) })).rejects.toThrow("Source security decision changed");
     expect(await prisma.sourceSnapshot.findUniqueOrThrow({ where: { id: source.id } })).toMatchObject({ status: "FAILED", securityStatus: "WARNING", acknowledgement: null, acknowledgedBy: null, acknowledgedAt: null, context: null });
-    await prisma.sourceSnapshot.update({ where: { id: source.id }, data: { status: "READY", acknowledgement: warning.version, acknowledgedBy: user.id, acknowledgedAt: new Date() } });
-    await expect(observeSourceSecurity(prisma, source)({ ...warning, complete: false, issues: ["Scanner unavailable"] })).rejects.toThrow("Source security decision changed");
+    await prisma.sourceSnapshot.update({ where: { id: source.id }, data: { status: "READY", securityReport: warning, acknowledgement: warning.version, acknowledgedBy: user.id, acknowledgedAt: new Date() } });
+    const before = await prisma.sourceSnapshot.findUniqueOrThrow({ where: { id: source.id } });
+    await observeSourceSecurity(prisma, source)({ ...warning, complete: false, issues: ["Scanner unavailable"] });
     const saved = await prisma.sourceSnapshot.findUniqueOrThrow({ where: { id: source.id } });
-    expect(saved).toMatchObject({ status: "FAILED", securityStatus: "INCOMPLETE", acknowledgement: null });
-    expect(sourceReleased(saved)).toBe(false);
+    expect(saved).toEqual(before);
+    expect(sourceReleased(saved)).toBe(true);
   } finally {
     await prisma.issue.delete({ where: { id: issue.id } });
     await prisma.token.delete({ where: { id: token.id } });
