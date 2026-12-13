@@ -3,12 +3,14 @@
 import { useToastState } from "@/lib/toast";
 import { uploadFile } from "@/lib/upload";
 import { SkillPicker } from "@/components/ui/skill-picker";
+import { DescriptionMarkdown } from "@/components/ui/description-markdown";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Settings, Rocket, Pencil, Eye, X, ScanSearch, Sparkles } from "lucide-react";
 import { ISSUE_CATEGORIES, ISSUE_DIFFICULTY, BOUNTY_MIN_AMOUNT, BOUNTY_MAX_AMOUNT } from "@bloody-roar/shared/constants";
+import { acceptanceCriteria } from "@bloody-roar/shared/testgen/focus";
 import { graphqlRequest, GraphQLRequestError } from "@/lib/graphql-client";
 import { useAuthStore } from "@/lib/store/use-auth-store";
 import { Button } from "@/components/ui/button";
@@ -31,11 +33,10 @@ const ATTACH_ISSUE_FILE = `mutation AttachIssueFile($issue: ID!, $attachment: ID
 type CreateResponse = { createIssue: { id: string; title: string; status: string } };
 const UPDATE_ISSUE = `mutation UpdateIssue($input: UpdateIssueInput!) { updateIssue(input: $input) { id } }`;
 const CHECK_SCOPE = `mutation CheckIssueScope($issueId: String!) { checkIssueScope(issueId: $issueId) { status ambiguities openQuestions difficulty } }`;
-const DRAFT_CRITERIA = `mutation DraftCriteria($issueId: String!, $focusFiles: [String!], $hint: String) { generateTestCases(issueId: $issueId, focusFiles: $focusFiles, hint: $hint) { id } }`;
+const DRAFT_CRITERIA = `mutation DraftCriteria($issueId: String!, $hint: String) { generateTestCases(issueId: $issueId, hint: $hint) { id } }`;
 const PUBLISH_ISSUE = `mutation PublishIssue($id: ID!) { publishIssue(id: $id) { id } }`;
 type ScopeCheck = { status: "OK" | "AI_UNAVAILABLE"; ambiguities: string[]; openQuestions: string[]; difficulty: string | null };
 export const draftStorageKey = (userId: string) => `bloody-roar:new-bounty:${userId}`;
-const MAX_FOCUS_FILES = 3;
 const MAX_HINT = 500;
 const STEPS = ["Describe", "Source and criteria", "Review and publish"] as const;
 
@@ -68,11 +69,12 @@ function IssueWizard() {
   const [tokens, setTokens] = useState<Token[]>([]);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [criteria, setCriteria] = useState("");
   const [category, setCategory] = useState<(typeof ISSUE_CATEGORIES)[number]>("BUG_FIX");
-  const [amount, setAmount] = useState(100);
+  const [amount, setAmount] = useState("100");
   const [tokenId, setTokenId] = useState("");
   const [skills, setSkills] = useState<string[]>([]);
-  const [difficulty, setDifficulty] = useState<(typeof ISSUE_DIFFICULTY)[number] | "">("Hard");
+  const [difficulty, setDifficulty] = useState<(typeof ISSUE_DIFFICULTY)[number] | "">("");
   const [timeEstimate, setTimeEstimate] = useState("");
   const [deadline, setDeadline] = useState("");
   const [githubRepo, setGithubRepo] = useState("");
@@ -87,8 +89,6 @@ function IssueWizard() {
   const [scope, setScope] = useState<ScopeCheck | null>(null);
   const [checkingScope, setCheckingScope] = useState(false);
   const [source, setSource] = useState<Source | null>(null);
-  const [focusFiles, setFocusFiles] = useState<string[]>([]);
-  const [fileFilter, setFileFilter] = useState("");
   const [hint, setHint] = useState("");
   const [drafting, setDrafting] = useState(false);
   const [draftState, setDraftState] = useState<"idle" | "done" | "unavailable">("idle");
@@ -101,16 +101,27 @@ function IssueWizard() {
   useEffect(() => () => previews.forEach((url) => URL.revokeObjectURL(url)), [previews]);
   const [, setError] = useToastState("error");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const criteriaLines = criteria.split("\n").map((line) => line.trim().replace(/^(?:[-*+]|\d+[.)])\s+/, "")).filter(Boolean);
+  const descriptionHasCriteria = acceptanceCriteria(description).length > 0;
+  const submittedDescription = description.trim() + (criteriaLines.length && !descriptionHasCriteria
+    ? `\n\n## Acceptance criteria\n${criteriaLines.map((line) => `- ${line}`).join("\n")}`
+    : "");
+  const selectedToken = tokens.find((token) => token.id === tokenId);
+  const minDeadline = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const amountValid = /^\d+(?:\.\d+)?$/.test(amount)
+    && Number(amount) >= BOUNTY_MIN_AMOUNT && Number(amount) <= BOUNTY_MAX_AMOUNT
+    && (amount.split(".")[1]?.length ?? 0) <= (selectedToken?.decimals ?? 0);
+  const amountError = `Reward must be between ${BOUNTY_MIN_AMOUNT} and ${BOUNTY_MAX_AMOUNT} with at most ${selectedToken?.decimals ?? 0} decimal places.`;
 
   const validateField = (event: React.SyntheticEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const field = event.currentTarget;
     const messages: Record<string, string> = {
       "issue-title": "Title must contain 10–120 characters.",
       "issue-description": "Scope must contain 30–5000 characters.",
-      "bounty-amount": `Reward must be between ${BOUNTY_MIN_AMOUNT} and ${BOUNTY_MAX_AMOUNT}.`,
+      "bounty-amount": amountError,
       deadline: "Deadline must be tomorrow or later.",
     };
-    setFieldErrors((current) => ({ ...current, [field.id]: field.validity.valid ? "" : messages[field.id] ?? field.validationMessage }));
+    setFieldErrors((current) => ({ ...current, [field.id]: (field.id === "bounty-amount" ? amountValid : field.validity.valid) ? "" : messages[field.id] ?? field.validationMessage }));
   };
 
   useEffect(() => {
@@ -141,8 +152,9 @@ function IssueWizard() {
       if (saved && typeof saved === "object") {
         if (typeof saved.title === "string") setTitle(saved.title);
         if (typeof saved.description === "string") setDescription(saved.description);
+        if (typeof saved.criteria === "string") setCriteria(saved.criteria);
         if (ISSUE_CATEGORIES.includes(saved.category)) setCategory(saved.category);
-        if (typeof saved.amount === "number") setAmount(saved.amount);
+        if (typeof saved.amount === "string" || typeof saved.amount === "number") setAmount(String(saved.amount));
         if (Array.isArray(saved.skills)) setSkills(saved.skills.filter((skill: unknown) => typeof skill === "string"));
         if (saved.difficulty === "" || ISSUE_DIFFICULTY.includes(saved.difficulty)) setDifficulty(saved.difficulty);
         if (typeof saved.timeEstimate === "string") setTimeEstimate(saved.timeEstimate);
@@ -150,7 +162,6 @@ function IssueWizard() {
         if (typeof saved.githubRepo === "string") setGithubRepo(saved.githubRepo);
         if (typeof saved.draftId === "string") setCreatedId(saved.draftId);
         if (typeof saved.savedInput === "string") setSavedInput(saved.savedInput);
-        if (Array.isArray(saved.focusFiles)) setFocusFiles(saved.focusFiles.filter((path: unknown) => typeof path === "string").slice(0, MAX_FOCUS_FILES));
         if (typeof saved.hint === "string") setHint(saved.hint.slice(0, MAX_HINT));
       }
     } catch {
@@ -162,11 +173,11 @@ function IssueWizard() {
   useEffect(() => {
     if (!restored || !storageKey) return;
     try {
-      window.localStorage.setItem(storageKey, JSON.stringify({ title, description, category, amount, skills, difficulty, timeEstimate, deadline, githubRepo, draftId: createdId, savedInput, focusFiles, hint }));
+      window.localStorage.setItem(storageKey, JSON.stringify({ title, description, criteria, category, amount, skills, difficulty, timeEstimate, deadline, githubRepo, draftId: createdId, savedInput, hint }));
     } catch {
       return;
     }
-  }, [restored, storageKey, title, description, category, amount, skills, difficulty, timeEstimate, deadline, githubRepo, createdId, savedInput, focusFiles, hint]);
+  }, [restored, storageKey, title, description, criteria, category, amount, skills, difficulty, timeEstimate, deadline, githubRepo, createdId, savedInput, hint]);
 
   useEffect(() => {
     if (!createdId) return;
@@ -196,11 +207,26 @@ function IssueWizard() {
       setFieldErrors((current) => ({ ...current, "issue-description": "Scope must contain 30–5000 characters." }));
       return null;
     }
+    if (!descriptionHasCriteria && criteriaLines.length > 20) {
+      setFieldErrors((current) => ({ ...current, "issue-criteria": "Enter at most 20 acceptance criteria." }));
+      document.getElementById("issue-criteria")?.focus();
+      return null;
+    }
+    if (submittedDescription.length > 5000) {
+      setFieldErrors((current) => ({ ...current, "issue-criteria": "Description and acceptance criteria must fit within 5000 characters." }));
+      document.getElementById("issue-criteria")?.focus();
+      return null;
+    }
+    if (!amountValid) {
+      setFieldErrors((current) => ({ ...current, "bounty-amount": amountError }));
+      document.getElementById("bounty-amount")?.focus();
+      return null;
+    }
     const input = {
       title: title.trim(),
-      description: description.trim(),
+      description: submittedDescription,
       category,
-      bountyAmount: String(amount),
+      bountyAmount: amount,
       tokenId,
       requiredSkills: skills,
       ...(difficulty ? { difficulty } : {}),
@@ -275,7 +301,7 @@ function IssueWizard() {
     setDraftState("idle");
     setError(null);
     try {
-      await graphqlRequest(DRAFT_CRITERIA, { issueId: createdId, focusFiles: focusFiles.length ? focusFiles : null, hint: hint.trim() || null });
+      await graphqlRequest(DRAFT_CRITERIA, { issueId: createdId, hint: hint.trim() || null });
       setDraftState("done");
       setCriteriaKey((key) => key + 1);
     } catch (reason) {
@@ -303,8 +329,6 @@ function IssueWizard() {
     }
   };
 
-  const toggleFocusFile = (path: string) => setFocusFiles((current) => current.includes(path) ? current.filter((item) => item !== path) : current.length < MAX_FOCUS_FILES ? [...current, path] : current);
-  const visibleFiles = (source?.fileTree ?? []).filter((file) => file.path.toLowerCase().includes(fileFilter.trim().toLowerCase())).slice(0, 200);
   const publishBlocked = !createdId ? "Save the draft in step 1 first." : approvedCount === null ? "Loading acceptance criteria…" : null;
 
   if (authStatus === "restoring") {
@@ -381,6 +405,7 @@ function IssueWizard() {
           <p className="sub">
             Publishing is free and needs no signature. You sign only when you fund a selected developer.
             By publishing you agree that the developer keeps a non-exclusive licence to reuse their fix.
+            You can add criteria now or after publishing. Approve at least one before you select a developer.
           </p>
         </div>
       </div>
@@ -445,8 +470,8 @@ function IssueWizard() {
             </div>
 
             <div className="field">
-              <span className="flab">{t("difficultyLabel")}</span>
-              <div className="seg" role="radiogroup">
+              <span id="difficulty-label" className="flab">{t("difficultyLabel")}</span>
+              <div className="seg seg-difficulty" role="radiogroup" aria-labelledby="difficulty-label">
                 {ISSUE_DIFFICULTY.map((diff) => (
                   <button
                     key={diff}
@@ -454,7 +479,7 @@ function IssueWizard() {
                     role="radio"
                     aria-checked={difficulty === diff}
                     className={difficulty === diff ? "on" : ""}
-                    onClick={() => setDifficulty(diff)}
+                    onClick={() => setDifficulty((current) => current === diff ? "" : diff)}
                   >
                     {diff}
                   </button>
@@ -547,11 +572,11 @@ function IssueWizard() {
                     const images = Array.from(e.clipboardData.files).filter((file) => file.type.startsWith("image/"));
                     if (images.length) { e.preventDefault(); addImages(images); }
                   }}
-                  placeholder="## Problem&#10;Describe the vulnerability or feature...&#10;&#10;## Acceptance criteria&#10;- Passes all tests on main&#10;- CEI checks-effects-interactions applied"
+                  placeholder="## Problem&#10;Describe the vulnerability or feature...&#10;&#10;For a bug, include at least one example: calling X with Y should return Z."
                 />
               ) : (
-                <div className="ed-area" style={{ whiteSpace: "pre-wrap", color: "var(--ink-2)" }}>
-                  {description || "No description provided yet."}
+                <div className="ed-area prose-d" data-testid="description-preview" style={{ color: "var(--ink-2)" }}>
+                  <DescriptionMarkdown>{description || "No description provided yet."}</DescriptionMarkdown>
                 </div>
               )}
 
@@ -590,6 +615,12 @@ function IssueWizard() {
         </div>
 
           </div>
+          <div className="field">
+            <label htmlFor="issue-criteria">Acceptance criteria</label>
+            <textarea id="issue-criteria" className="inp" rows={4} value={criteria} onChange={(event) => setCriteria(event.target.value)} placeholder="One criterion per line, up to 20" disabled={descriptionHasCriteria} aria-describedby={fieldErrors["issue-criteria"] && !descriptionHasCriteria ? "issue-criteria-error" : "issue-criteria-hint"} />
+            <span id="issue-criteria-hint" className={descriptionHasCriteria && criteria.trim() ? "text-xs text-[var(--warn)]" : "hint"}>{descriptionHasCriteria ? criteria.trim() ? "Your description already has an Acceptance criteria section, so the lines below will not be saved. Remove that section to use this box." : "The description's acceptance criteria are used." : "One per line. Each becomes a checklist item developers must meet."}</span>
+            {!descriptionHasCriteria && fieldErrors["issue-criteria"] && <span id="issue-criteria-error" role="alert" className="err">{fieldErrors["issue-criteria"]}</span>}
+          </div>
         </section>
 
         {/* Section 3: Budget & Deadlines */}
@@ -610,7 +641,7 @@ function IssueWizard() {
                 max={BOUNTY_MAX_AMOUNT}
                 step="any"
                 value={amount}
-                onChange={(e) => setAmount(Number(e.target.value))}
+                onChange={(e) => setAmount(e.target.value)}
                 onBlur={validateField}
                 onInvalid={validateField}
               />
@@ -660,7 +691,7 @@ function IssueWizard() {
                 id="deadline"
                 className="inp"
                 type="date"
-                min={new Date(Date.now() + 86400000).toISOString().slice(0, 10)}
+                min={minDeadline}
                 value={deadline}
                 onChange={(e) => setDeadline(e.target.value)}
                 onBlur={validateField}
@@ -713,24 +744,7 @@ function IssueWizard() {
 
         <section className="form" aria-labelledby="criteria-ai-heading">
           <h2 id="criteria-ai-heading" style={{ fontSize: 16, fontWeight: 600, margin: 0 }}>Draft criteria with AI</h2>
-          <p className="hint">Pick up to {MAX_FOCUS_FILES} files the work touches and add a short note. AI drafts acceptance criteria you review in the next step.</p>
-
-          {source?.status === "READY" && (source.fileTree?.length ?? 0) > 0 ? <div className="field">
-            <label htmlFor="focus-filter">Files to focus on ({focusFiles.length} / {MAX_FOCUS_FILES})</label>
-            <Input id="focus-filter" className="inp" placeholder="Filter files" value={fileFilter} onChange={(e) => setFileFilter(e.target.value)} />
-            <ul style={{ maxHeight: 220, overflow: "auto", border: "1px solid var(--line)", borderRadius: 6, padding: 6, margin: 0, listStyle: "none" }}>
-              {visibleFiles.map((file) => {
-                const checked = focusFiles.includes(file.path);
-                return <li key={file.path}>
-                  <label className="mono" style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12, padding: "3px 4px", wordBreak: "break-all" }}>
-                    <input type="checkbox" checked={checked} disabled={!checked && focusFiles.length >= MAX_FOCUS_FILES} onChange={() => toggleFocusFile(file.path)} />
-                    {file.path}
-                  </label>
-                </li>;
-              })}
-              {visibleFiles.length === 0 && <li className="hint">No files match.</li>}
-            </ul>
-          </div> : <p className="hint">{source && source.status !== "READY" ? "Choosing files is available once the source is ready." : "Add a source above to choose files. You can also draft criteria from the description alone."}</p>}
+          <p className="hint">Add a short note if you like. AI drafts acceptance criteria in words, which you review in the next step. For a bug fix with runnable source, the bug brief in the next step chooses the files.</p>
 
           <div className="field">
             <label htmlFor="criteria-hint">Note for AI (optional)</label>

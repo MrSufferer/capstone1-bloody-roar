@@ -1,13 +1,14 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CreateIssueForm, draftStorageKey } from "@/components/issues/create-issue-form";
 import { GraphQLRequestError } from "@/lib/graphql-client";
 import { useAuthStore } from "@/lib/store/use-auth-store";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { acceptanceCriteria } from "@bloody-roar/shared/testgen/focus";
 
 const { request, push, mock } = vi.hoisted(() => ({
   mock: { source: null as unknown },
-  request: vi.fn(async (query: string): Promise<unknown> => {
+  request: vi.fn(async (query: string, _variables?: { input: { description: string } }): Promise<unknown> => {
     if (query.includes("mutation CreateIssue")) return { createIssue: { id: "new-issue", title: "A valid title", status: "OPEN" } };
     if (query.includes("mutation UpdateIssue")) return { updateIssue: { id: "new-issue" } };
     if (query.includes("mutation PublishIssue")) return { publishIssue: { id: "new-issue" } };
@@ -185,20 +186,19 @@ describe("post bounty wizard", () => {
     expect(calls("mutation UpdateIssue")[0]?.[1]).toMatchObject({ input: { githubRepo: null, timeEstimate: null, expiresAt: null } });
   });
 
-  it("keeps focus files and the note for AI after a reload", async () => {
-    mock.source = { status: "READY", framework: "vitest", repoUrl: null, ref: null, commitSha: null, error: null, fileTree: [{ path: "src/fee.ts" }, { path: "src/pay.ts" }] };
+  it("keeps the note for AI after a reload and sends it when drafting", async () => {
     const first = renderForm();
     await fillStepOne();
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    fireEvent.click(await screen.findByLabelText("src/fee.ts"));
-    fireEvent.change(screen.getByLabelText("Note for AI (optional)"), { target: { value: "Round half up." } });
+    fireEvent.change(await screen.findByLabelText("Note for AI (optional)"), { target: { value: "Round half up." } });
     await waitFor(() => expect(window.localStorage.getItem(draftStorageKey("u"))).toContain("Round half up."));
     first.unmount();
     renderForm();
     await waitFor(() => expect(screen.getByLabelText("titleLabel")).toHaveValue("A valid issue title"));
     fireEvent.click(screen.getByRole("button", { name: /Source and criteria/ }));
-    expect(await screen.findByLabelText("src/fee.ts")).toBeChecked();
-    expect(screen.getByLabelText("Note for AI (optional)")).toHaveValue("Round half up.");
+    expect(await screen.findByLabelText("Note for AI (optional)")).toHaveValue("Round half up.");
+    fireEvent.click(screen.getByRole("button", { name: "Draft criteria with AI" }));
+    await waitFor(() => expect(calls("mutation DraftCriteria")[0]?.[1]).toEqual({ issueId: "new-issue", hint: "Round half up." }));
   });
 
   it("loads the saved source when a restored draft goes straight to review", async () => {
@@ -211,5 +211,146 @@ describe("post bounty wizard", () => {
     fireEvent.click(screen.getByRole("button", { name: /Review and publish/ }));
     await screen.findByRole("button", { name: "Publish bounty" });
     await waitFor(() => expect(screen.queryByText(/Without source code/)).toBeNull());
+  });
+
+  it("shows criteria as a separate styled field", async () => {
+    useAuthStore.setState({ user: { id: "u", role: "CLIENT" } as never, status: "authenticated" });
+    renderForm();
+    const criteria = await screen.findByLabelText("Acceptance criteria");
+    expect(criteria).toHaveClass("inp");
+    expect(criteria).not.toHaveClass("ed-area");
+    expect(screen.getByLabelText("descriptionLabel").closest(".field")).not.toContainElement(criteria);
+    expect(criteria).toHaveAttribute("aria-describedby", "issue-criteria-hint");
+  });
+  it("warns when description criteria would replace entered lines", async () => {
+    useAuthStore.setState({ user: { id: "u", role: "CLIENT" } as never, status: "authenticated" });
+    renderForm();
+    const criteria = await screen.findByLabelText("Acceptance criteria");
+    expect(screen.getByLabelText("descriptionLabel")).not.toHaveAttribute("placeholder", expect.stringContaining("Acceptance criteria"));
+    fireEvent.change(criteria, { target: { value: "A successful result" } });
+    fireEvent.change(screen.getByLabelText("descriptionLabel"), { target: { value: "A sufficiently detailed scope for this bounty.\n\n## Acceptance criteria\n- x" } });
+    expect(screen.getByText("Your description already has an Acceptance criteria section, so the lines below will not be saved. Remove that section to use this box.")).toHaveClass("text-[var(--warn)]");
+  });
+  it("labels the difficulty choices and selects one option at a time", async () => {
+    useAuthStore.setState({ user: { id: "u", role: "CLIENT" } as never, status: "authenticated" });
+    renderForm();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).not.toBeDisabled());
+    const choices = within(screen.getByRole("radiogroup", { name: "difficultyLabel" }));
+    expect(choices.getByRole("radio", { name: "Hard" })).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(choices.getByRole("radio", { name: "Expert" }));
+    expect(choices.getByRole("radio", { name: "Expert" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(choices.getByRole("radio", { name: "Expert" }));
+    expect(choices.getByRole("radio", { name: "Expert" })).toHaveAttribute("aria-checked", "false");
+  });
+  it("appends entered acceptance criteria to the submitted description", async () => {
+    useAuthStore.setState({ user: { id: "u", role: "CLIENT" } as never, status: "authenticated" });
+    renderForm();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).not.toBeDisabled());
+    fireEvent.change(screen.getByLabelText("titleLabel"), { target: { value: "A valid issue title" } });
+    fireEvent.change(screen.getByLabelText("descriptionLabel"), { target: { value: "A sufficiently detailed scope for this bounty." } });
+    fireEvent.change(screen.getByLabelText("Acceptance criteria"), { target: { value: "- First outcome\n2. Second outcome" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Continue" }).closest("form")!);
+    await waitFor(() => expect(request.mock.calls.some(([query]) => query.includes("mutation CreateIssue"))).toBe(true));
+    const call = request.mock.calls.filter(([query]) => query.includes("mutation CreateIssue")).at(-1);
+    expect(call?.[1]?.input.description).toBe("A sufficiently detailed scope for this bounty.\n\n## Acceptance criteria\n- First outcome\n- Second outcome");
+  });
+
+  it("keeps entered criteria readable when the description has an empty criteria heading", async () => {
+    request.mockClear();
+    useAuthStore.setState({ user: { id: "u", role: "CLIENT" } as never, status: "authenticated" });
+    renderForm();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).not.toBeDisabled());
+    fireEvent.change(screen.getByLabelText("titleLabel"), { target: { value: "A valid issue title" } });
+    fireEvent.change(screen.getByLabelText("descriptionLabel"), { target: { value: "A sufficiently detailed scope for this bounty.\n\n## Acceptance criteria\nSee below" } });
+    fireEvent.change(screen.getByLabelText("Acceptance criteria"), { target: { value: "Decline expired card" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Continue" }).closest("form")!);
+    await waitFor(() => expect(request.mock.calls.some(([query]) => query.includes("mutation CreateIssue"))).toBe(true));
+    const call = request.mock.calls.filter(([query]) => query.includes("mutation CreateIssue")).at(-1);
+    expect(acceptanceCriteria(call?.[1]?.input.description ?? "")).toEqual(["Decline expired card"]);
+  });
+
+  it("uses criteria already present in the description", async () => {
+    useAuthStore.setState({ user: { id: "u", role: "CLIENT" } as never, status: "authenticated" });
+    renderForm();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).not.toBeDisabled());
+    const description = "A sufficiently detailed scope for this bounty.\n\n**Acceptance criteria**\n- Existing outcome";
+    fireEvent.change(screen.getByLabelText("titleLabel"), { target: { value: "A valid issue title" } });
+    fireEvent.change(screen.getByLabelText("Acceptance criteria"), { target: { value: "Ignored outcome" } });
+    fireEvent.change(screen.getByLabelText("descriptionLabel"), { target: { value: description } });
+    expect(screen.getByText(/the lines below will not be saved/i)).toBeTruthy();
+    fireEvent.submit(screen.getByRole("button", { name: "Continue" }).closest("form")!);
+    await waitFor(() => expect(request.mock.calls.some(([query]) => query.includes("mutation CreateIssue"))).toBe(true));
+    const call = request.mock.calls.filter(([query]) => query.includes("mutation CreateIssue")).at(-1);
+    expect(call?.[1]?.input.description).toBe(description);
+  });
+
+  it("does not validate ignored criteria when the description already has a list", async () => {
+    request.mockClear();
+    useAuthStore.setState({ user: { id: "u", role: "CLIENT" } as never, status: "authenticated" });
+    renderForm();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).not.toBeDisabled());
+    const description = "A sufficiently detailed scope for this bounty.\n\n## Acceptance criteria\n- Existing outcome";
+    fireEvent.change(screen.getByLabelText("titleLabel"), { target: { value: "A valid issue title" } });
+    fireEvent.change(screen.getByLabelText("Acceptance criteria"), { target: { value: Array.from({ length: 21 }, (_, index) => `Ignored ${index}`).join("\n") } });
+    fireEvent.change(screen.getByLabelText("descriptionLabel"), { target: { value: description } });
+    fireEvent.submit(screen.getByRole("button", { name: "Continue" }).closest("form")!);
+    await waitFor(() => expect(request.mock.calls.some(([query]) => query.includes("mutation CreateIssue"))).toBe(true));
+    expect(request.mock.calls.filter(([query]) => query.includes("mutation CreateIssue")).at(-1)?.[1]?.input.description).toBe(description);
+  });
+
+  it("blocks an empty amount and omits unselected difficulty", async () => {
+    request.mockClear();
+    useAuthStore.setState({ user: { id: "u", role: "CLIENT" } as never, status: "authenticated" });
+    renderForm();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).not.toBeDisabled());
+    fireEvent.change(screen.getByLabelText("titleLabel"), { target: { value: "A valid issue title" } });
+    fireEvent.change(screen.getByLabelText("descriptionLabel"), { target: { value: "A sufficiently detailed scope for this bounty." } });
+    fireEvent.change(screen.getByLabelText("bountyAmount"), { target: { value: "" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Continue" }).closest("form")!);
+    expect(screen.getByText(/Reward must be between/)).toBeInTheDocument();
+    expect(request.mock.calls.every(([query]) => !query.includes("mutation CreateIssue"))).toBe(true);
+    fireEvent.change(screen.getByLabelText("bountyAmount"), { target: { value: "100" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Continue" }).closest("form")!);
+    await waitFor(() => expect(request.mock.calls.some(([query]) => query.includes("mutation CreateIssue"))).toBe(true));
+    const call = request.mock.calls.filter(([query]) => query.includes("mutation CreateIssue")).at(-1);
+    expect(call?.[1]?.input).not.toHaveProperty("difficulty");
+  });
+
+  it("accepts a whole amount for a token without decimals", async () => {
+    request.mockImplementationOnce(async () => ({ tokens: [{ id: "token", symbol: "WHOLE", name: "Whole", decimals: 0, chainId: 1 }] }) as never);
+    useAuthStore.setState({ user: { id: "u", role: "CLIENT" } as never, status: "authenticated" });
+    renderForm();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).not.toBeDisabled());
+    const amount = screen.getByLabelText("bountyAmount") as HTMLInputElement;
+    fireEvent.change(amount, { target: { value: "100" } });
+    expect(amount.validity.valid).toBe(true);
+    fireEvent.change(amount, { target: { value: "100.5" } });
+    fireEvent.blur(amount);
+    expect(screen.getByText(/at most 0 decimal places|Reward must be between/)).toBeInTheDocument();
+  });
+
+  it("renders Markdown headings in the description preview", async () => {
+    useAuthStore.setState({ user: { id: "u", role: "CLIENT" } as never, status: "authenticated" });
+    renderForm();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).not.toBeDisabled());
+    fireEvent.change(screen.getByLabelText("descriptionLabel"), { target: { value: "## Expected result\nA sufficiently detailed scope for this bounty." } });
+    fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
+    expect(within(screen.getByTestId("description-preview")).getByRole("heading", { name: "Expected result" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["too many criteria", "A sufficiently detailed scope for this bounty.", Array.from({ length: 21 }, (_, index) => `Outcome ${index + 1}`).join("\n"), "Enter at most 20 acceptance criteria."],
+    ["combined description too long", "A".repeat(4980), "The final outcome must be documented.", "Description and acceptance criteria must fit within 5000 characters."],
+  ])("rejects %s before publishing", async (_reason, description, criteria, message) => {
+    request.mockClear();
+    useAuthStore.setState({ user: { id: "u", role: "CLIENT" } as never, status: "authenticated" });
+    renderForm();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).not.toBeDisabled());
+    fireEvent.change(screen.getByLabelText("titleLabel"), { target: { value: "A valid issue title" } });
+    fireEvent.change(screen.getByLabelText("descriptionLabel"), { target: { value: description } });
+    fireEvent.change(screen.getByLabelText("Acceptance criteria"), { target: { value: criteria } });
+    fireEvent.submit(screen.getByRole("button", { name: "Continue" }).closest("form")!);
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(request.mock.calls.every(([query]) => !query.includes("mutation CreateIssue"))).toBe(true);
   });
 });
