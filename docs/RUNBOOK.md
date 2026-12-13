@@ -217,14 +217,24 @@ Worker cần Docker, image `bloodyroar-source-guard:1` và chữ ký ClamAV đ�
 
 ```bash
 docker build -t bloodyroar-source-guard:1 -f apps/worker/guard/Dockerfile .
-mkdir -p .data/clamav && chmod 777 .data/clamav
-docker run --rm --user 0:0 -v "$PWD/.data/clamav:/var/lib/clamav" --entrypoint freshclam bloodyroar-source-guard:1 --stdout
+mkdir -p .data/clamav && chmod 755 .data/clamav
+docker run --rm --user 0:0 -v "$PWD/.data/clamav:/var/lib/clamav" --entrypoint freshclam bloodyroar-source-guard:1 --user=root --stdout
 ```
 
-Đặt `SOURCE_GUARD_IMAGE` (mặc định `bloodyroar-source-guard:1`) và `SOURCE_GUARD_SIGNATURES` (mặc định `<repo>/.data/clamav`; nếu ghi đè, dùng đường dẫn tuyệt đối) cho worker. Kiểm image và ít nhất một file chữ ký `.cvd` hoặc `.cld` trước khi migrate:
+Đặt `SOURCE_GUARD_IMAGE` (mặc định `bloodyroar-source-guard:1`) và `SOURCE_GUARD_SIGNATURES` (mặc định `<repo>/.data/clamav`; nếu ghi đè, dùng đường dẫn tuyệt đối) cho worker. Thư mục chữ ký chỉ cho chủ sở hữu ghi; `freshclam --user=root` ghi qua volume, còn guard gắn volume chỉ đọc. Kiểm image, chữ ký `daily` và Build time không quá 7 ngày trước khi migrate:
 
 ```bash
-docker image inspect bloodyroar-source-guard:1 >/dev/null && find .data/clamav -maxdepth 1 -type f \( -name '*.cvd' -o -name '*.cld' \) -print -quit | grep .
+docker image inspect bloodyroar-source-guard:1 >/dev/null && \
+daily=$(find .data/clamav -maxdepth 1 -type f \( -name daily.cvd -o -name daily.cld \) -print -quit) && \
+test -n "$daily" && \
+docker run --rm --pull=never -v "$PWD/.data/clamav:/var/lib/clamav:ro" --entrypoint sigtool bloodyroar-source-guard:1 --info "/var/lib/clamav/${daily##*/}" | \
+bun -e '
+  const info = await Bun.stdin.text();
+  const build = info.match(/^Build time: (.+)$/m)?.[1];
+  const time = build ? Date.parse(build) : NaN;
+  if (!Number.isFinite(time) || Date.now() - time > 7 * 86400_000) process.exit(1);
+  console.log(`daily Build time: ${build}`);
+'
 ```
 
 Sau đó sao lưu và chạy migration theo mục "Deploy có migration", rồi restart worker. Migration `20261211010000_source_security_guard` đưa snapshot `READY`/`PROCESSING` về `PENDING`; worker xử lý lại từ archive đã lưu (`storagePath`/`sha256`) và giữ `commitSha`. Giữ các archive cũ trong `SNAPSHOT_DIR` cho đến khi xử lý xong.
