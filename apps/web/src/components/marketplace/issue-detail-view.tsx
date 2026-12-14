@@ -397,9 +397,12 @@ export function IssueDetailView({ issueId, discussion }: { issueId: string; disc
     }
   }, [discussion, issueId]);
   useEffect(() => {
-    if (checksParam !== "open" || activeTab !== "overview" || !issue?.id) return;
+    if (checksParam !== "open" || activeTab !== "overview" || checkCounts === null) return;
     requestAnimationFrame(() => document.getElementById("test-case-heading")?.focus());
-  }, [checksParam, activeTab, issue?.id]);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("checks");
+    window.history.replaceState(window.history.state, "", url);
+  }, [checksParam, activeTab, checkCounts]);
   useEffect(() => {
     if (isEditing && activeTab === "overview") {
       editHeading.current?.focus();

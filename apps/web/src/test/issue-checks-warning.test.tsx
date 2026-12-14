@@ -199,6 +199,23 @@ describe("workroom discussion and bounty management", () => {
     await waitFor(() => expect(document.getElementById("test-case-heading")).toHaveFocus());
   });
 
+  it("waits for the checks to load before focusing them, then drops the link parameter", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const handler = request.getMockImplementation()!;
+    request.mockImplementation(async (query: string) => {
+      if (query.includes("TaskTestCases")) await gate;
+      return handler(query);
+    });
+    window.history.replaceState(null, "", "/issues/issue?tab=overview&checks=open");
+    renderIssue();
+    expect(await screen.findByRole("tab", { name: /overview/i })).toHaveAttribute("aria-selected", "true");
+    expect(document.getElementById("test-case-heading")).toBeNull();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); release(); });
+    await waitFor(() => expect(document.getElementById("test-case-heading")).toHaveFocus());
+    expect(new URLSearchParams(window.location.search).get("checks")).toBeNull();
+  });
+
   it("saves the selected tab in the URL", async () => {
     await showIssue();
     fireEvent.click(await screen.findByRole("tab", { name: /delivery/i }));
