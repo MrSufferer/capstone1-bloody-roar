@@ -45,10 +45,10 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("voice call signaling", () => {
     url = `http://127.0.0.1:${(httpServer.address() as AddressInfo).port}`;
   }, 60_000);
 
-  const fixtureIssue = async (status: "IN_PROGRESS" | "OPEN" = "IN_PROGRESS") => {
+  const fixtureIssue = async (status: "IN_PROGRESS" | "OPEN" = "IN_PROGRESS", owner = client) => {
     const tokenId = (await prisma.token.create({ data: { symbol: "CAL", name: "Call", address: address(), decimals: 6, chainId: 31337 } })).id;
     tokens.push(tokenId);
-    const issue = await prisma.issue.create({ data: { title: "Call room", description: "Call fixture", category: "BUG_FIX", clientId: client.user.id, developerId: status === "OPEN" ? null : developer.user.id, status, tokenId, bountyAmount: "100" } });
+    const issue = await prisma.issue.create({ data: { title: "Call room", description: "Call fixture", category: "BUG_FIX", clientId: owner.user.id, developerId: status === "OPEN" ? null : developer.user.id, status, tokenId, bountyAmount: "100" } });
     issues.push(issue.id);
     return issue;
   };
@@ -109,6 +109,50 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("voice call signaling", () => {
     const developerSocket = await connect(developer);
     expect(await emit(developerSocket, "conversation:join", room.id)).toBeUndefined();
     expect(await emit(developerSocket, "call:invite", room.id)).toBeTruthy();
+
+    const rejected = await prisma.application.create({ data: { issueId: (await fixtureIssue("OPEN")).id, developerId: developer.user.id, message: "Hire me please", status: "REJECTED" } });
+    const rejectedRoom = await prisma.conversation.create({ data: { kind: "APPLICATION", issueId: rejected.issueId, applicationId: rejected.id, participants: { create: [{ userId: developer.user.id, role: "DEVELOPER" }] } } });
+    await emit(developerSocket, "conversation:join", rejectedRoom.id);
+    expect(await emit(developerSocket, "call:invite", rejectedRoom.id)).toBeTruthy();
+  });
+
+  it("allows calls in a disputed room without telling the admin watching it", async () => {
+    await prisma.issue.update({ where: { id: (await prisma.conversation.findUniqueOrThrow({ where: { id: conversationId } })).issueId }, data: { status: "DISPUTED" } });
+    const adminSocket = await joined(await signIn("ADMIN"));
+    const adminEvents = record(adminSocket);
+    const [clientSocket, developerSocket] = await Promise.all([joined(client), joined(developer)]);
+    expect(await emit(clientSocket, "call:invite", conversationId)).toBeUndefined();
+    expect(await emit(developerSocket, "call:decline", conversationId)).toBeUndefined();
+    await sleep(200);
+    expect(adminEvents.filter(([event]) => event.startsWith("call:"))).toEqual([]);
+    expect(await systemLines()).toHaveLength(1);
+  });
+
+  it("treats a user who is on a call as busy in every room", async () => {
+    const otherClient = await signIn("CLIENT");
+    const otherRoom = (await prisma.$transaction(async (tx) => ensureWorkConversation(tx, await fixtureIssue("IN_PROGRESS", otherClient)))).id;
+    const [clientSocket, developerSocket] = await Promise.all([joined(client), joined(developer)]);
+    expect(await emit(developerSocket, "conversation:join", otherRoom)).toBeUndefined();
+    const otherSocket = await joined(otherClient, otherRoom);
+    expect(await emit(clientSocket, "call:invite", conversationId)).toBeUndefined();
+    expect(await emit(otherSocket, "call:invite", otherRoom)).toBe("The other party is already in a call");
+    expect(await emit(developerSocket, "call:invite", otherRoom)).toBe("You are already in a call");
+    expect(await emit(clientSocket, "call:end", conversationId)).toBeUndefined();
+    await sleep(200);
+  });
+
+  it("ends the call when an admin bans one side mid-call", async () => {
+    const handlers = await import("../socket/handlers");
+    const [clientSocket, developerSocket] = await Promise.all([joined(client), joined(developer)]);
+    const events = record(clientSocket);
+    expect(await emit(clientSocket, "call:invite", conversationId)).toBeUndefined();
+    expect(await emit(developerSocket, "call:accept", conversationId)).toBeUndefined();
+    await prisma.user.update({ where: { id: developer.user.id }, data: { isBanned: true } });
+    Object.assign(globalThis, { __socketIO: io });
+    handlers.disconnectUserSockets(developer.user.id);
+    await sleep(300);
+    expect(events.map(([event]) => event)).toContain("call:ended");
+    expect(await systemLines()).toEqual([{ content: "Voice call from CLIENT user could not connect", senderId: client.user.id }]);
   });
 
   it("rings only the other party, reports busy, relays signals to the peer and logs one SYSTEM line", async () => {
@@ -119,7 +163,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("voice call signaling", () => {
     await sleep(100);
     expect(events.developer.map(([event]) => event)).toContain("call:incoming");
     expect(events.client.map(([event]) => event)).not.toContain("call:incoming");
-    expect(await emit(developerSocket, "call:invite", conversationId)).toBe("The other party is already in a call");
+    expect(await emit(developerSocket, "call:invite", conversationId)).toBe("You are already in a call");
     expect(await emit(outsiderSocket, "call:accept", conversationId)).toBeTruthy();
 
     expect(await emit(developerSocket, "call:accept", conversationId)).toBeUndefined();
@@ -250,5 +294,19 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("voice call signaling", () => {
     expect(await emit(clientSocket, "call:invite", conversationId)).toBeUndefined();
     expect(await emit(clientSocket, "call:end", conversationId)).toBeUndefined();
     await sleep(200);
+  });
+
+  it("ends the call when the developer change comes from a second copy of the handlers module, as in the GraphQL bundle", async () => {
+    const [clientSocket, developerSocket] = await Promise.all([joined(client), joined(developer)]);
+    const events = record(clientSocket);
+    expect(await emit(clientSocket, "call:invite", conversationId)).toBeUndefined();
+    expect(await emit(developerSocket, "call:accept", conversationId)).toBeUndefined();
+    await switchDeveloper();
+    vi.resetModules();
+    const graphqlCopy = await import("../socket/handlers");
+    await graphqlCopy.evictIssueChat(io as never, (await prisma.conversation.findUniqueOrThrow({ where: { id: conversationId } })).issueId);
+    await sleep(300);
+    expect(events.map(([event]) => event)).toContain("call:ended");
+    expect(await systemLines()).toHaveLength(1);
   });
 });

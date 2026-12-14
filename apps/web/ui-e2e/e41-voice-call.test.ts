@@ -31,7 +31,7 @@ test("E41: client calls the developer, the developer answers, the call ends with
     const [caller, callee] = pages as [typeof pages[number], typeof pages[number]];
     await caller.getByRole("button", { name: "Call", exact: true }).click();
     await browserExpect(callee.getByRole("alert").getByText(/is calling/)).toBeVisible();
-    await callee.getByRole("button", { name: "Accept" }).click();
+    await callee.getByRole("button", { name: "Accept", exact: true }).click();
     await browserExpect(caller.getByRole("button", { name: "Mute microphone" })).toBeVisible();
     await browserExpect(caller.getByRole("timer")).toHaveText(/^\d{2}:\d{2}$/);
     await callee.getByRole("button", { name: "End", exact: true }).click();

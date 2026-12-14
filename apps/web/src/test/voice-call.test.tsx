@@ -78,6 +78,46 @@ describe("voice call", () => {
     expect(screen.getByRole("button", { name: /Accept/ })).toBeInTheDocument();
   });
 
+  it("answers the other side when both press Call while the microphone is still being granted", async () => {
+    const mic = microphone();
+    vi.stubGlobal("RTCPeerConnection", class { addTrack() {} close() {} });
+    const { socket, emit, handlers } = fakeSocket();
+    render(<VoiceCall socket={socket} conversationId="conv" />);
+    fireEvent.click(screen.getByRole("button", { name: "Call" }));
+    act(() => handlers.get("call:incoming")?.({ conversationId: "conv", callerName: "Client" }));
+    await act(async () => { mic.grant(mic.stream); });
+    expect(mic.stop).toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalledWith("call:invite", "conv", expect.anything());
+    expect(screen.getByRole("button", { name: /Accept/ })).toBeInTheDocument();
+  });
+
+  it("keeps ringing when the server refuses our own invite because the other side called first", async () => {
+    const mic = microphone();
+    vi.stubGlobal("RTCPeerConnection", class { addTrack() {} close() {} });
+    const { socket, emit, handlers } = fakeSocket();
+    render(<VoiceCall socket={socket} conversationId="conv" />);
+    fireEvent.click(screen.getByRole("button", { name: "Call" }));
+    await act(async () => { mic.grant(mic.stream); });
+    const refuse = emit.mock.calls.find(([event]) => event === "call:invite")?.[2] as (error?: string) => void;
+    act(() => handlers.get("call:incoming")?.({ conversationId: "conv", callerName: "Client" }));
+    expect(mic.stop).toHaveBeenCalled();
+    act(() => refuse("You are already in a call"));
+    expect(screen.getByRole("button", { name: /Accept/ })).toBeInTheDocument();
+  });
+
+  it("ends the call on the server when the call controls leave the page", async () => {
+    const mic = microphone();
+    vi.stubGlobal("RTCPeerConnection", class { addTrack() {} close() {} });
+    const { socket, emit, handlers } = fakeSocket();
+    const view = render(<VoiceCall socket={socket} conversationId="conv" />);
+    act(() => handlers.get("call:incoming")?.({ conversationId: "conv", callerName: "Client" }));
+    fireEvent.click(screen.getByRole("button", { name: /Accept/ }));
+    await act(async () => { mic.grant(mic.stream); });
+    view.unmount();
+    expect(emit).toHaveBeenCalledWith("call:end", "conv");
+    expect(mic.stop).toHaveBeenCalled();
+  });
+
   it("reports the moment media connects and tells the caller the call was declined", async () => {
     const mic = microphone();
     const peers: Array<{ connectionState: string; onconnectionstatechange: () => void }> = [];

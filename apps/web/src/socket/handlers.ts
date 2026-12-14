@@ -43,8 +43,9 @@ type ActiveCall = {
   id: string; callerId: string; callerName: string; calleeId: string;
   callerSocket: string; calleeSocket: string | null; startedAt: number | null; connectedAt: number | null; timer: ReturnType<typeof setTimeout>; relay: Promise<void>; end: () => void;
 };
-// shortcut: call state in memory, move to Postgres or Redis when web runs more than one instance
-const calls = new Map<string, ActiveCall>();
+const callStore = globalThis as typeof globalThis & { __voiceCalls?: Map<string, ActiveCall> };
+const calls = (callStore.__voiceCalls ??= new Map<string, ActiveCall>());
+const onCall = (userId: string) => [...calls.values()].some((call) => call.callerId === userId || call.calleeId === userId);
 const RING_MS = 45_000;
 const CallSignalSchema = z.object({
   description: z.object({ type: z.enum(["offer", "answer", "pranswer", "rollback"]), sdp: z.string().max(20_000).optional() }).strict().optional(),
@@ -162,7 +163,7 @@ export function registerSocketHandlers(
     if (!call) return;
     calls.delete(conversationId);
     clearTimeout(call.timer);
-    io.to(`conv:${conversationId}`).to(`user:${call.calleeId}`).emit("call:ended", { conversationId, ...(reason ? { reason } : {}) });
+    io.to(call.callerSocket).to(`user:${call.calleeId}`).emit("call:ended", { conversationId, ...(reason ? { reason } : {}) });
     const content = call.connectedAt ? `Voice call by ${call.callerName}, ${clock(Math.floor((Date.now() - call.connectedAt) / 1000))}`
       : call.startedAt ? `Voice call from ${call.callerName} could not connect` : `Missed voice call from ${call.callerName}`;
     const message = await prisma.$transaction(async (tx) => {
@@ -243,7 +244,8 @@ export function registerSocketHandlers(
     socket.on("call:invite", async (conversationId, callback) => {
       try {
         const { user, room, peerId } = await callRoom(conversationId);
-        if (calls.has(room.id)) return callback?.("The other party is already in a call");
+        if (calls.has(room.id) || onCall(user.id)) return callback?.("You are already in a call");
+        if (onCall(peerId)) return callback?.("The other party is already in a call");
         if (!rateLimit(`call:${user.id}`, { limit: 5, windowMs: 60_000 }).ok) return callback?.("Too many calls, try again in a minute");
         const callerName = user.name || "Anonymous";
         calls.set(room.id, { id: randomUUID(), callerId: user.id, callerName, calleeId: peerId, callerSocket: socket.id, calleeSocket: null, startedAt: null, connectedAt: null, timer: setTimeout(() => endCall(room.id, "no-answer"), RING_MS), relay: Promise.resolve(), end: () => endCall(room.id) });
@@ -281,12 +283,12 @@ export function registerSocketHandlers(
       if (!call || !peer || !CallSignalSchema.safeParse(signal).success) return callback?.("There is no call to signal");
       call.relay = call.relay.then(async () => {
         const peerUser = socket.id === call.callerSocket ? call.calleeId : call.callerId;
-        const allowed = await callRoom(conversationId).then(({ peerId }) => peerId === peerUser, () => false);
+        const allowed = !signal.description || await callRoom(conversationId).then(({ peerId }) => peerId === peerUser, () => false);
         if (calls.get(conversationId) !== call) return callback?.("There is no call to signal");
         if (!allowed) { endCall(conversationId); return callback?.("This call is no longer allowed"); }
         io.to(peer).emit("call:signal", { conversationId, signal });
         callback?.();
-      });
+      }).catch((error) => log.error({ error, conversationId }, "Failed to relay call signal"));
     });
 
     // -------------------------------------------------------------------

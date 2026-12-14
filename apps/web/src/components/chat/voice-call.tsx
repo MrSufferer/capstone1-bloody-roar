@@ -97,7 +97,7 @@ export function VoiceCall({ socket, conversationId }: { socket: Socket; conversa
     const started = session.current;
     if (!await openLine()) return session.current === started ? cleanup() : undefined;
     socket.emit("call:invite", conversationId, (error?: string) => {
-      if (!error) return;
+      if (!error || session.current !== started) return;
       setError(error);
       cleanup();
     });
@@ -109,7 +109,7 @@ export function VoiceCall({ socket, conversationId }: { socket: Socket; conversa
     if (!await openLine()) return session.current === accepted ? hangUp("call:decline") : undefined;
     if (callRooms.accept?.conversationId === conversationId) callRooms.accept = null;
     socket.emit("call:accept", conversationId, (error?: string) => {
-      if (!error) return;
+      if (!error || session.current !== accepted) return;
       setError(error);
       cleanup();
     });
@@ -143,6 +143,7 @@ export function VoiceCall({ socket, conversationId }: { socket: Socket; conversa
     };
     const onIncoming = (data: { conversationId: string; callerName: string }) => {
       if (!mine(data)) return;
+      if (outgoing.current) cleanup();
       setCaller(data.callerName);
       setState("ringing");
     };
@@ -182,6 +183,7 @@ export function VoiceCall({ socket, conversationId }: { socket: Socket; conversa
       socket.off("call:accepted", onAccepted);
       socket.off("call:signal", onSignal);
       socket.off("call:ended", onEnded);
+      if (outgoing.current || call.current) socket.emit("call:end", conversationId);
       cleanup();
     };
   }, [socket, conversationId, cleanup, hangUp, setError, setInfo]);
