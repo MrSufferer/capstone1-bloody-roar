@@ -170,7 +170,42 @@ describe("chat room context and prompts (US-172)", () => {
     expect(screen.queryByRole("button", { name: "Call" })).toBeNull();
   });
 
+  it("reloads the room context after a reconnect (US-194)", async () => {
+    await open();
+    await screen.findByText("In progress");
+    issue = { ...issue, status: "COMPLETED" };
+    canWrite = false;
+    await act(async () => { handlers.get("connect")?.(); });
+    expect(await screen.findByText(/Read-only now/)).toBeInTheDocument();
+  });
+
+  it("says when the room context cannot be loaded (US-194)", async () => {
+    request.mockImplementation(async (query: string) => { if (query.includes("ChatContext")) throw new Error("boom"); return query.includes("TaskMessages") ? page() : {}; });
+    await act(async () => { render(<ChatRoom issueId="issue" conversationId="conv" kind="ISSUE_WORK" />); });
+    expect(await screen.findByText("Could not load the bounty status.")).toBeInTheDocument();
+  });
+
+  it("reopens the message box when the server says the room is writable again (US-194)", async () => {
+    await open({ readOnly: true });
+    expect(await screen.findByPlaceholderText("Write a message…")).toBeInTheDocument();
+  });
+
+  it("hides Pin once the room turns read-only (US-194)", async () => {
+    let canPin = true;
+    request.mockImplementation(async (query: string) => query.includes("TaskMessages") ? page(message("developer")) : query.includes("ChatContext") ? { conversation: { canWrite, issue }, issue: { id: "issue" }, testCases: cases } : query.includes("PinnedMessages") ? { canPinMessages: canPin, pinnedMessages: [] } : {});
+    await act(async () => { render(<ChatRoom issueId="issue" conversationId="conv" kind="ISSUE_WORK" />); });
+    await act(async () => { handlers.get("connect")?.(); });
+    expect(await screen.findByRole("button", { name: "Pin" })).toBeInTheDocument();
+    issue = { ...issue, status: "CANCELLED" };
+    canWrite = false;
+    canPin = false;
+    await act(async () => { handlers.get("conversation:changed")?.(); });
+    expect(await screen.findByText(/Read-only now/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pin" })).toBeNull();
+  });
+
   it("shows no prompts in a read-only room", async () => {
+    canWrite = false;
     await open({ readOnly: true });
     await screen.findByText("In progress");
     expect(screen.queryByRole("group", { name: "Suggested questions" })).toBeNull();

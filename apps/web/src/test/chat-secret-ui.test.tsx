@@ -67,7 +67,7 @@ describe("secret chat messages (US-190)", () => {
     await renderRoom();
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Reveal" })); });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Copy" })); });
-    expect(screen.getByRole("alert").textContent).toMatch(/copy failed/i);
+    expect(screen.getByText(/copy failed/i)).toHaveAttribute("role", "alert");
     vi.unstubAllGlobals();
   });
 
