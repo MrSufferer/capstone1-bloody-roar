@@ -1,20 +1,20 @@
 # Tram's work index (Nguyen Thi Bao Tram)
 
-Updated 14-Dec-2026. One row per piece of work, with its Jira story, its code and its document on Drive.
+Updated 14-Dec-2026 (afternoon). One row per piece of work, with its Jira story, its code and its document on Drive.
 Jira: `https://trongkhoidev.atlassian.net/browse/<key>`. Drive folder: "Bloody-Roar C1SE.25 – Submit Documents".
 
 ## Code
 
 | Jira | Work | Branch / PR | Status | Test record |
 | --- | --- | --- | --- | --- |
-| US-37 | Issue page split into role panels, friendly errors | `feat/US-37-friendly-errors`, PR #75 | In Review, synced with main e381f27 | `docs/test-progress/US-37.md` on the branch |
-| US-42 | Three-step bounty wizard | `feat/US-42-post-bounty-wizard`, PR #74 | In Review, synced with main e381f27 | `docs/test-progress/US-42.md` on the branch |
+| US-37 | Issue page split into role panels, friendly errors | `feat/US-37-friendly-errors`, PR #75 | In Review, synced with main 7dce8fe (merge 0a2ab44) | `docs/test-progress/US-37.md` on the branch |
+| US-42 | Three-step bounty wizard | `feat/US-42-post-bounty-wizard`, PR #74 | Merged into main (14-Dec) | `docs/test-progress/US-42.md` on the branch |
 | US-101 | English UI strings and notices | `fix/US-101-english-copy`, PR #73 | Merged into main | |
 | US-103 | Client UI/UX review and full client flow test | `feat/US-103-client-ui-testing`, PR #77 | Merged into main | Client flow test report (Drive, below) |
-| US-94 | Chat file and image UI: thumbnails, file size, rejection reasons | `feat/US-94-chat-file-ui`, PR to open | In Review | `docs/test-progress/US-94.md` on the branch |
+| US-94 | Chat file and image UI: thumbnails, file size, rejection reasons | `feat/US-94-chat-file-ui`, PR #91 | Merged into main (12-Dec) | `docs/test-progress/US-94.md` on the branch |
 | US-177 | Admin review of uploaded credential files (follow-up to Han's PR #88; the profile redesign and file upload are Han's) | `feat/US-177-credential-admin-review` (`da65067`), PR to open after #88 merges | Pushed; old `feat/US-177-credential-review` superseded | `docs/CREDENTIAL_REVIEW.md` |
-| US-51 | Dispute countdown: stages, countdown of the current stage, who acts; reuses the US-85 countdown | `feat/US-51-dispute-countdown` (`62a0f4d`), on Han's PR #68; PR to open after #68 merges | In Review | `docs/test-progress/US-51.md` on the branch |
-| US-55 | Playwright CLI check of post bounty, issue, submit, review and inbox at 360/768/1440 px (E55) | `feat/US-55-ui-screen-check` (`3287389`), PR to open | In Review | `docs/test-progress/US-55.md` on the branch |
+| US-51 | Dispute countdown: stages, countdown of the current stage, who acts; reuses the US-85 countdown | `feat/US-51-dispute-countdown`, synced with main 7dce8fe after Han's PR #68 merged; PR to open | In Review | `docs/test-progress/US-51.md` on the branch |
+| US-55 | Playwright CLI check of post bounty, issue, submit, review and inbox at 360/768/1440 px (E55) | `feat/US-55-ui-screen-check`, synced with main 7dce8fe (merge 9f0d597); PR to open | In Review | `docs/test-progress/US-55.md` on the branch |
 
 Not started, with the reason:
 
