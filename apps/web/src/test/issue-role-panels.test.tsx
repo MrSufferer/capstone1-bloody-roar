@@ -47,17 +47,23 @@ describe("what happens if nobody acts", () => {
     expect(idleOutcome({ ...base, status: "DISPUTED", viewer: "client", delivered: true })).toBeNull();
   });
 
-  it("shows status, deadlines and the outcome above the chat", () => {
+  it("shows the review deadline and the outcome above the chat, with the amount in mono", () => {
     render(<ChatContextBar {...base} viewer="client" delivered />);
     const bar = screen.getByTestId("chat-context-bar");
-    expect(bar.textContent).toContain("Delivery due");
+    expect(bar.textContent).not.toContain("Delivery due");
     expect(bar.textContent).toContain("Review ends");
     expect(bar.textContent).toContain("If you do nothing, the developer can claim 100 mUSDC");
+    expect(screen.getByText("100 mUSDC")).toHaveClass("mono");
+  });
+
+  it("renders nothing when there is no review window or outcome to show", () => {
+    render(<ChatContextBar {...base} viewer="other" delivered={false} />);
+    expect(screen.queryByTestId("chat-context-bar")).toBeNull();
   });
 });
 
 describe("role panels", () => {
-  const submission = { id: "s1", status: "SUBMITTED", deliveryHash: "0xabc", submittedAt: "2026-12-08T00:00:00.000Z", developer: { walletAddress: "0x1" } };
+  const submission = { id: "s1", status: "SUBMITTED", onChain: true, deliveryHash: "0xabc", submittedAt: "2026-12-08T00:00:00.000Z", developer: { walletAddress: "0x1" } };
   const review = { isWorking: false, notes: "", onNotesChange: () => undefined, onRequestChanges: () => undefined, onRelease: () => undefined };
 
   it("shows review controls only when the panel gets a review handler", () => {
@@ -65,6 +71,14 @@ describe("role panels", () => {
     expect(screen.queryByRole("button", { name: "Release" })).toBeNull();
     rerender(<DeliveriesPanel issueId="i1" submissions={[submission]} requiresTests={false} newVersion={false} onOpenNewVersion={() => undefined} review={{ ...review, releaseReason: null }} />);
     expect(screen.getByRole("button", { name: "Release" })).toHaveProperty("disabled", false);
+  });
+
+  it("numbers on-chain deliveries and folds off-chain test drafts away", () => {
+    const draft = { ...submission, id: "d1", status: "DRAFT", onChain: false, deliveryHash: null };
+    render(<DeliveriesPanel issueId="i1" submissions={[submission, draft]} requiresTests={false} newVersion={false} onOpenNewVersion={() => undefined} review={null} />);
+    expect(screen.getByText("Delivery v").textContent).toBe("Delivery v1");
+    expect(screen.getByText(/Earlier test drafts/).textContent).toBe("Earlier test drafts (1)");
+    expect(screen.getByText("Test draft")).toBeTruthy();
   });
 
   it("locks Release and shows the server's reason", () => {

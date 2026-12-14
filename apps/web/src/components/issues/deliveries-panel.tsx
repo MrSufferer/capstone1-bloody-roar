@@ -2,9 +2,10 @@
 
 import { ExternalLink, HandCoins, PencilLine } from "lucide-react";
 import { TestRunPanel } from "@/components/issues/test-run-panel";
+import { AcceptanceReport } from "@/components/issues/acceptance-report";
 import { FormField } from "@/components/ui/form-field";
 
-export type Submission = { id: string; status: string; deliveryHash?: string | null; description?: string | null; pullRequestUrl?: string | null; submittedAt: string; reviewedAt?: string | null; reviewNotes?: string | null; developer: { name?: string | null; walletAddress: string } };
+export type Submission = { id: string; status: string; onChain: boolean; deliveryHash?: string | null; description?: string | null; pullRequestUrl?: string | null; submittedAt: string; reviewedAt?: string | null; reviewNotes?: string | null; developer: { name?: string | null; walletAddress: string } };
 
 export function DeliveriesPanel({ issueId, submissions, requiresTests, newVersion, onOpenNewVersion, review }: {
   issueId: string;
@@ -21,29 +22,14 @@ export function DeliveriesPanel({ issueId, submissions, requiresTests, newVersio
     onRelease: (submission: Submission) => void;
   };
 }) {
-  return (
-    <section className="card" aria-label="Deliveries">
-      <div className="card-h">
-        <h2>Work Submissions</h2>
-        <span className="badge b-mut" style={{ marginLeft: "auto" }}>{submissions.length} total</span>
-      </div>
-      <div className="card-b">
-        {newVersion && (
-          <div className="banner bn-warn" role="alert">
-            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-              <b>The developer submitted a new version. Review it before releasing.</b>
-              <button type="button" className="btn btn-o btn-sm" onClick={onOpenNewVersion}><ExternalLink aria-hidden="true" />Open the new version</button>
-            </div>
-          </div>
-        )}
-        {submissions.length === 0 ? (
-          <p style={{ color: "var(--ink-3)", margin: 0 }}>No delivery submitted yet.</p>
-        ) : (
-          submissions.map((sub, idx) => (
+  const isTestDraft = (sub: Submission) => !sub.onChain && (sub.status === "DRAFT" || sub.status === "SUPERSEDED");
+  const deliveries = submissions.filter((sub) => !isTestDraft(sub));
+  const testDrafts = submissions.filter(isTestDraft);
+  const renderSubmission = (sub: Submission, version?: number) => (
             <div key={sub.id} style={{ border: "1px solid var(--line)", borderRadius: 6, padding: 14, background: "var(--surface)", display: "flex", flexDirection: "column", gap: 10 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <span style={{ fontWeight: 600, fontSize: "13.5px" }}>Delivery v{submissions.length - idx}</span>
-                <span className="badge b-open">{sub.status.replaceAll("_", " ")}</span>
+                <span style={{ fontWeight: 600, fontSize: "13.5px" }}>{version === undefined ? "Test draft" : <>Delivery v<span className="mono">{version}</span></>}</span>
+                <span className={version === undefined ? "badge b-mut" : "badge b-open"}>{sub.status.replaceAll("_", " ")}</span>
               </div>
               {sub.deliveryHash && (
                 <p className="mono" style={{ margin: 0, fontSize: 12, color: "var(--ink-3)", wordBreak: "break-all" }}>
@@ -60,6 +46,7 @@ export function DeliveriesPanel({ issueId, submissions, requiresTests, newVersio
               {sub.description && <p style={{ margin: 0, color: "var(--ink-2)", fontSize: 13, whiteSpace: "pre-wrap" }}>{sub.description}</p>}
               {requiresTests && <>
                 <TestRunPanel issueId={issueId} submissionId={sub.id} />
+                <AcceptanceReport submissionId={sub.id} />
                 <p className="mut" style={{ margin: 0, fontSize: 12 }}>Automated checks are a signal, not a guarantee.</p>
               </>}
               {sub.reviewNotes && (
@@ -89,7 +76,32 @@ export function DeliveriesPanel({ issueId, submissions, requiresTests, newVersio
                 </div>
               )}
             </div>
-          ))
+  );
+  return (
+    <section className="card" aria-label="Deliveries">
+      <div className="card-h">
+        <h2>Work Submissions</h2>
+        <span className="badge b-mut" style={{ marginLeft: "auto" }}>{submissions.length} total</span>
+      </div>
+      <div className="card-b">
+        {newVersion && (
+          <div className="banner bn-warn" role="alert">
+            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+              <b>The developer submitted a new version. Review it before releasing.</b>
+              <button type="button" className="btn btn-o btn-sm" onClick={onOpenNewVersion}><ExternalLink aria-hidden="true" />Open the new version</button>
+            </div>
+          </div>
+        )}
+        {submissions.length === 0 ? (
+          <p style={{ color: "var(--ink-3)", margin: 0 }}>No delivery submitted yet.</p>
+        ) : (
+          <>
+            {deliveries.map((sub, idx) => renderSubmission(sub, deliveries.length - idx))}
+            {testDrafts.length > 0 && <details>
+              <summary className="cursor-pointer text-sm text-[var(--ink-2)]">Earlier test drafts (<span className="mono">{testDrafts.length}</span>)</summary>
+              <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>{testDrafts.map((sub) => renderSubmission(sub))}</div>
+            </details>}
+          </>
         )}
       </div>
     </section>

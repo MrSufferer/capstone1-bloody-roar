@@ -7,7 +7,8 @@ import type { IssueItem } from "@/components/marketplace/issue-card";
 
 export type Application = { id: string; status: string; message?: string | null; createdAt: string; reuseOfIssueId?: string | null; developer: IssueItem["client"] & { skills?: string[]; disputesLost?: number } };
 
-export function ApplicantsPanel({ applications, issueOpen, canSelect, isWorking, deliveryDeadline, onDeadlineChange, onCancelReservation, onMessage, onSelect, onReject, bounty, reusePrice, reuseDeposit, symbol }: {
+export function ApplicantsPanel({ notice, applications, issueOpen, canSelect, isWorking, deliveryDeadline, onDeadlineChange, onCancelReservation, onMessage, onSelect, onReject, bounty, reusePrice, reuseDeposit, symbol }: {
+  notice?: React.ReactNode;
   applications: Application[];
   issueOpen: boolean;
   canSelect: boolean;
@@ -32,6 +33,7 @@ export function ApplicantsPanel({ applications, issueOpen, canSelect, isWorking,
         </span>
       </div>
       <div className="card-b">
+        {notice}
         {issueOpen && (
           <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12, marginBottom: 12, flexWrap: "wrap" }}>
             Delivery deadline
