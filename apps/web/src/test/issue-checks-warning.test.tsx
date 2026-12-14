@@ -199,6 +199,29 @@ describe("workroom discussion and bounty management", () => {
     await waitFor(() => expect(document.getElementById("test-case-heading")).toHaveFocus());
   });
 
+  it("focuses the checks from the Chat tab after they were loaded once before (US-194)", async () => {
+    let release = () => {};
+    let gate = Promise.resolve();
+    const handler = request.getMockImplementation()!;
+    request.mockImplementation(async (query: string) => {
+      if (query.includes("TaskTestCases")) await gate;
+      return handler(query);
+    });
+    window.history.replaceState(null, "", "/issues/issue?tab=overview");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = renderIssue(client);
+    await waitFor(() => expect(document.getElementById("test-case-heading")).not.toBeNull());
+    gate = new Promise<void>((resolve) => { release = resolve; });
+    window.history.pushState(null, "", "/issues/issue?tab=chat");
+    view.rerender(<QueryClientProvider client={client}><IssueDetailView issueId="issue" /></QueryClientProvider>);
+    expect(await screen.findByRole("tab", { name: /bounty chat/i })).toHaveAttribute("aria-selected", "true");
+    window.history.pushState(null, "", "/issues/issue?tab=overview&checks=open");
+    view.rerender(<QueryClientProvider client={client}><IssueDetailView issueId="issue" /></QueryClientProvider>);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); release(); });
+    await waitFor(() => expect(document.getElementById("test-case-heading")).toHaveFocus());
+    expect(new URLSearchParams(window.location.search).get("checks")).toBeNull();
+  });
+
   it("waits for the checks to load before focusing them, then drops the link parameter", async () => {
     let release = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -315,12 +338,13 @@ describe("automated checks warning on the issue page", () => {
     expect(screen.queryByRole("heading", { name: "Set up checks" })).not.toBeInTheDocument();
   });
 
-  it("never shows the owner the warning and refreshes the server field after approving executable code", async () => {
+  it("labels the missing checks for the owner and refreshes the server field after approving executable code", async () => {
     cases = [criterion];
     await showIssue();
+    expect(screen.getByText("No automated checks")).toBeInTheDocument();
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Approve" })); });
     await waitFor(() => expect(request).toHaveBeenCalledWith(expect.stringContaining("query IssueDetail"), { id: "issue", initial: false, includeApplications: false }));
-    expect(screen.queryByText(headline)).not.toBeInTheDocument();
+    expect(screen.queryByText("No automated checks")).not.toBeInTheDocument();
   });
 
   it("keeps cached applicants visible after an overview-only refresh", async () => {
