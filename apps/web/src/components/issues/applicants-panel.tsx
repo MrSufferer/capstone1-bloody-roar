@@ -89,7 +89,7 @@ export function ApplicantsPanel({ notice, applications, issueOpen, canSelect, is
                 <button
                   type="button"
                   className="btn btn-o btn-sm"
-                  style={{ color: "var(--err, #ef4444)", borderColor: "var(--err, #ef4444)" }}
+                  style={{ color: "var(--bad)", borderColor: "var(--bad)" }}
                   disabled={isWorking}
                   onClick={() => onReject(app.id)}
                 ><UserX aria-hidden="true" />
