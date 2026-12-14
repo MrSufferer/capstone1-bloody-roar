@@ -160,6 +160,16 @@ describe("chat room context and prompts (US-172)", () => {
     expect(screen.queryByRole("link", { name: /criterion/ })).toBeNull();
   });
 
+  it("removes the call button when the server says the work room is read-only now", async () => {
+    await open();
+    expect(await screen.findByRole("button", { name: "Call" })).toBeInTheDocument();
+    issue = { ...issue, status: "COMPLETED" };
+    canWrite = false;
+    await act(async () => { handlers.get("conversation:changed")?.(); });
+    expect(await screen.findByText(/Read-only now/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Call" })).toBeNull();
+  });
+
   it("shows no prompts in a read-only room", async () => {
     await open({ readOnly: true });
     await screen.findByText("In progress");

@@ -36,6 +36,15 @@ describe("incoming call anywhere in the app", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("answers in place without leaving the page when the room opened while it was ringing", () => {
+    render(<IncomingCall />);
+    ring();
+    callRooms.mounted.add("conv");
+    fireEvent.click(screen.getByRole("button", { name: /Accept/ }));
+    expect(push).not.toHaveBeenCalled();
+    expect(callRooms.accept?.conversationId).toBe("conv");
+  });
+
   it("stays quiet when that room is already open", () => {
     callRooms.mounted.add("conv");
     render(<IncomingCall />);

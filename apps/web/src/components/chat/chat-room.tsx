@@ -494,7 +494,7 @@ export function ChatRoom({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          {kind === "ISSUE_WORK" && !readOnly && connection === "ready" && socket && <VoiceCall socket={socket} conversationId={conversationId} />}
+          {kind === "ISSUE_WORK" && !locked && connection === "ready" && socket && <VoiceCall socket={socket} conversationId={conversationId} />}
           <span title="Messages are saved to the task and can only be read by its participants." className="flex items-center gap-1.5 text-xs text-[hsl(var(--foreground-muted))]"><ShieldCheck className="h-4 w-4" /> Protected chat</span>
         </div>
       </header>

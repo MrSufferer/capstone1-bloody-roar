@@ -36,7 +36,7 @@ export function IncomingCall() {
   const accept = () => {
     callRooms.accept = { conversationId: ringing.conversationId, until: Date.now() + ACCEPT_WINDOW_MS };
     window.dispatchEvent(new Event("voice-call:accept"));
-    router.push(`/messages?c=${ringing.conversationId}`);
+    if (!callRooms.mounted.has(ringing.conversationId)) router.push(`/messages?c=${ringing.conversationId}`);
     setRinging(null);
   };
   const decline = () => {
