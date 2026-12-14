@@ -237,6 +237,7 @@ export function ChatRoom({
   const pendingScrollAdjustment = useRef<{ height: number; top: number } | null>(null);
   const stickToBottom = useRef(true);
   const historyGeneration = useRef(0);
+  const latestLoad = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [context, setContext] = useState<ChatContext | null>(null);
@@ -269,24 +270,24 @@ export function ChatRoom({
     const received = touched.current;
     const loadLatest = async (replace = true) => {
       const since = received.length;
+      const oldest = Math.min(...shown.current.map((message) => Date.parse(message.createdAt)));
       let generation = replace ? ++historyGeneration.current : historyGeneration.current;
+      const load = ++latestLoad.current;
       try {
         let response = await graphqlRequest<HistoryResponse>(CHAT_QUERY, { conversationId, after: null }, controller.signal);
         const history = response.messages.edges.map(({ node }) => toDisplayMessage(node));
-        const known = new Set(shown.current.map((message) => message.id));
-        for (let pages = 0; !replace && response.messages.pageInfo.hasNextPage && !history.some((message) => known.has(message.id)); pages += 1) {
+        for (let pages = 0; load === latestLoad.current && !replace && response.messages.pageInfo.hasNextPage && Date.parse(history[0]?.createdAt ?? "") > oldest; pages += 1) {
           const cursor = response.messages.pageInfo.startCursor;
-          if (!known.size || !cursor || pages >= 10) { replace = true; generation = ++historyGeneration.current; break; }
+          if (!cursor || pages >= 10) { replace = true; generation = ++historyGeneration.current; break; }
           response = await graphqlRequest<HistoryResponse>(CHAT_QUERY, { conversationId, after: cursor }, controller.signal);
           history.unshift(...response.messages.edges.map(({ node }) => toDisplayMessage(node)));
         }
-        if (!active || generation !== historyGeneration.current) return;
+        if (!active || generation !== historyGeneration.current || load !== latestLoad.current) return;
         const fresh = new Set(received.slice(since));
-        setMessages((current) => mergeMessages(replace ? [] : current, history, current.filter((message) => fresh.has(message.id))));
-        if (replace) {
-          setHasOlderMessages(response.messages.pageInfo.hasNextPage);
-          setHistoryCursor(response.messages.pageInfo.startCursor ?? null);
-        }
+        const syncedFrom = response.messages.pageInfo.hasNextPage ? Date.parse(history[0]?.createdAt ?? "") : -Infinity;
+        setMessages((current) => mergeMessages(replace ? [] : current.filter((message) => Date.parse(message.createdAt) < syncedFrom), history, current.filter((message) => fresh.has(message.id))));
+        setHasOlderMessages(response.messages.pageInfo.hasNextPage);
+        setHistoryCursor(response.messages.pageInfo.startCursor ?? null);
         const latest = history.at(-1);
         if (latest) void graphqlRequest(`mutation Read($id: ID!, $message: ID!) { markConversationRead(conversationId: $id, throughMessageId: $message) }`, { id: conversationId, message: latest.id }).catch(() => undefined);
       } catch (reason) {

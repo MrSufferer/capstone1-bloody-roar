@@ -284,6 +284,124 @@ describe("pin follow-ups (US-193)", () => {
     expect(within(await article("Two more days")).getByRole("button", { name: "Pin" })).toBeInTheDocument();
   });
 
+  it("drops a message deleted while offline after a reconnect (US-193 review)", async () => {
+    await renderRoom([node("m1", "Kept note"), node("m2", "Removed note")]);
+    expect(await screen.findByText("Removed note")).toBeInTheDocument();
+    request.mockImplementation(async (query: string) => query.includes("TaskMessages") ? page([node("m1", "Kept note")]) : query.includes("CanPinMessages") ? { canPinMessages: true } : query.includes("PinnedMessages") ? { pinnedMessages: [] } : {});
+    await reconnect();
+    expect(screen.getByText("Kept note")).toBeInTheDocument();
+    expect(screen.queryByText("Removed note")).toBeNull();
+  });
+
+  it("still fills the offline gap when a live message lands before the reload returns (US-193 review)", async () => {
+    await renderRoom([node("m1", "First")]);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    request.mockImplementation(async (query: string, variables?: { after?: string | null }) => {
+      if (!query.includes("TaskMessages")) return query.includes("CanPinMessages") ? { canPinMessages: true } : query.includes("PinnedMessages") ? { pinnedMessages: [] } : {};
+      if (variables?.after === "older") return page([node("m1", "First"), node("m2", "Missed offline")]);
+      await gate;
+      return page([node("m3", "Also offline"), node("m4", "Live during reload")], true);
+    });
+    await act(async () => { listeners.disconnect?.(); listeners.connect?.(); });
+    await act(async () => { listeners["message:new"]!({ id: "m4", content: "Live during reload", type: "TEXT", senderId: "client", senderName: "Client", issueId: "issue", conversationId: "conv", wasModified: false, createdAt: "2026-12-05T10:04:00Z" }); });
+    await act(async () => { release(); });
+    expect(await screen.findByText("Missed offline")).toBeInTheDocument();
+    expect(screen.getByText("Also offline")).toBeInTheDocument();
+  });
+
+  const serveList = (ids: () => string[]) => request.mockImplementation(async (query: string, variables?: { after?: string | null }) => {
+    if (!query.includes("TaskMessages")) return query.includes("CanPinMessages") ? { canPinMessages: true } : query.includes("PinnedMessages") ? { pinnedMessages: [] } : {};
+    const all = ids();
+    const end = variables?.after ? all.indexOf(variables.after) : all.length;
+    if (end < 0) throw new Error("Invalid cursor");
+    const start = Math.max(0, end - 50);
+    const nodes = all.slice(start, end).map((id) => ({ ...node("x", `Line ${id}`), id, createdAt: new Date(Date.UTC(2026, 11, 5, 10, Number(id.slice(1)))).toISOString() }));
+    return { messages: { edges: nodes.map((n) => ({ cursor: n.id, node: n })), pageInfo: { hasNextPage: start > 0, startCursor: start > 0 ? nodes[0]!.id : null } } };
+  });
+  const range = (count: number) => Array.from({ length: count }, (_, index) => `n${String(index + 1).padStart(3, "0")}`);
+  const loadEarlier = () => act(async () => { fireEvent.click(screen.getByRole("button", { name: "Load earlier messages" })); });
+
+  it("drops an older loaded message deleted while offline (US-193 review)", async () => {
+    let ids = range(52);
+    await renderRoom([]);
+    serveList(() => ids);
+    cleanup();
+    await act(async () => { render(<ChatRoom issueId="issue" conversationId="conv" kind="ISSUE_WORK" />); });
+    await act(async () => { listeners.connect?.(); });
+    await loadEarlier();
+    expect(screen.getByText("Line n002")).toBeInTheDocument();
+    ids = ids.filter((id) => id !== "n002");
+    await reconnect();
+    expect(screen.getByText("Line n001")).toBeInTheDocument();
+    expect(screen.queryByText("Line n002")).toBeNull();
+  });
+
+  it("keeps loading earlier history after the cursor message was deleted offline (US-193 review)", async () => {
+    let ids = range(120);
+    await renderRoom([]);
+    serveList(() => ids);
+    cleanup();
+    await act(async () => { render(<ChatRoom issueId="issue" conversationId="conv" kind="ISSUE_WORK" />); });
+    await act(async () => { listeners.connect?.(); });
+    await loadEarlier();
+    expect(screen.getByText("Line n021")).toBeInTheDocument();
+    ids = ids.filter((id) => id !== "n021");
+    await reconnect();
+    await loadEarlier();
+    expect(screen.getByText("Line n020")).toBeInTheDocument();
+    expect(screen.queryByText("Invalid cursor")).toBeNull();
+  });
+
+  it("ignores an older reconnect reload that returns after a newer one (US-193 review)", async () => {
+    await renderRoom([node("m1", "Kept note"), node("m2", "Removed note")]);
+    const replies: Array<(value: unknown) => void> = [];
+    request.mockImplementation((query: string) => query.includes("TaskMessages") ? new Promise((resolve) => replies.push(resolve)) : Promise.resolve(query.includes("CanPinMessages") ? { canPinMessages: true } : query.includes("PinnedMessages") ? { pinnedMessages: [] } : {}));
+    await reconnect();
+    await reconnect();
+    expect(replies).toHaveLength(2);
+    await act(async () => { replies[1]!(page([node("m1", "Kept note")])); });
+    expect(screen.queryByText("Removed note")).toBeNull();
+    await act(async () => { replies[0]!(page([node("m1", "Kept note"), node("m2", "Removed note")])); });
+    expect(screen.queryByText("Removed note")).toBeNull();
+  });
+
+  it("lets a newer reconnect reload win when an older one hits the page limit mid-flight (US-193 review)", async () => {
+    let ids = range(551);
+    await renderRoom([]);
+    serveList(() => ids);
+    const serve = request.getMockImplementation()!;
+    cleanup();
+    await act(async () => { render(<ChatRoom issueId="issue" conversationId="conv" kind="ISSUE_WORK" />); });
+    await act(async () => { listeners.connect?.(); });
+    for (let click = 0; click < 11; click += 1) await loadEarlier();
+    expect(screen.getByText("Line n001")).toBeInTheDocument();
+    const queue: Array<() => void> = [];
+    request.mockImplementation((query: string, variables?: { after?: string | null }) => query.includes("TaskMessages")
+      ? new Promise((resolve) => queue.push(() => resolve(serve(query, variables))))
+      : serve(query, variables));
+    const drive = async (first: () => void) => {
+      let next = first;
+      for (let step = 0; step < 15; step += 1) {
+        const before = queue.length;
+        await act(async () => { next(); });
+        if (queue.length === before) return;
+        next = queue.at(-1)!;
+      }
+    };
+    await reconnect();
+    const older = queue.at(-1)!;
+    await reconnect();
+    const newer = queue.at(-1)!;
+    await act(async () => { newer(); });
+    const newerNext = queue.at(-1)!;
+    await drive(older);
+    ids = ids.filter((id) => id !== "n300");
+    await drive(newerNext);
+    expect(screen.queryByText("Line n300")).toBeNull();
+    expect(screen.getByText("Line n551")).toBeInTheDocument();
+  }, 30_000);
+
   it("fills every message missed offline when more than a page arrived", async () => {
     const seq = (index: number) => ({ ...node("x", `Line ${index}`), id: `n${String(index).padStart(3, "0")}`, createdAt: new Date(Date.UTC(2026, 11, 5, 10, index)).toISOString() });
     const serveRange = (count: number) => request.mockImplementation(async (query: string, variables?: { after?: string | null }) => {
