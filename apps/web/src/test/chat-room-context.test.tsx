@@ -192,7 +192,7 @@ describe("chat room context and prompts (US-172)", () => {
 
   it("hides Pin once the room turns read-only (US-194)", async () => {
     let canPin = true;
-    request.mockImplementation(async (query: string) => query.includes("TaskMessages") ? page(message("developer")) : query.includes("ChatContext") ? { conversation: { canWrite, issue }, issue: { id: "issue" }, testCases: cases } : query.includes("PinnedMessages") ? { canPinMessages: canPin, pinnedMessages: [] } : {});
+    request.mockImplementation(async (query: string) => query.includes("TaskMessages") ? page(message("developer")) : query.includes("ChatContext") ? { conversation: { canWrite, issue }, issue: { id: "issue" }, testCases: cases } : query.includes("CanPinMessages") ? { canPinMessages: canPin } : query.includes("PinnedMessages") ? { pinnedMessages: [] } : {});
     await act(async () => { render(<ChatRoom issueId="issue" conversationId="conv" kind="ISSUE_WORK" />); });
     await act(async () => { handlers.get("connect")?.(); });
     expect(await screen.findByRole("button", { name: "Pin" })).toBeInTheDocument();
