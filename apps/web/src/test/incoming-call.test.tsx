@@ -12,7 +12,7 @@ vi.mock("../lib/store/use-auth-store", () => ({ useAuthStore: (selector: (state:
 import { IncomingCall } from "../components/chat/incoming-call";
 import { VoiceCall, callRooms } from "../components/chat/voice-call";
 
-afterEach(() => { cleanup(); handlers.clear(); emit.mockClear(); push.mockClear(); vi.unstubAllGlobals(); callRooms.mounted.clear(); callRooms.accept = null; });
+afterEach(() => { cleanup(); handlers.clear(); emit.mockClear(); push.mockClear(); vi.unstubAllGlobals(); callRooms.mounted.clear(); callRooms.accept = null; callRooms.ringing.clear(); });
 const ring = () => act(() => handlers.get("call:incoming")?.({ conversationId: "conv", callerName: "Client Co" }));
 
 describe("incoming call anywhere in the app", () => {
@@ -43,6 +43,17 @@ describe("incoming call anywhere in the app", () => {
     fireEvent.click(screen.getByRole("button", { name: /Accept/ }));
     expect(push).not.toHaveBeenCalled();
     expect(callRooms.accept?.conversationId).toBe("conv");
+  });
+
+  it("shows the ringing call in a room that finished loading after the call started", () => {
+    render(<IncomingCall />);
+    ring();
+    render(<VoiceCall socket={{ emit: vi.fn(), on: vi.fn(), off: vi.fn() } as unknown as Socket} conversationId="conv" />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Client Co is calling");
+    act(() => handlers.get("call:ended")?.({ conversationId: "conv" }));
+    cleanup();
+    render(<VoiceCall socket={{ emit: vi.fn(), on: vi.fn(), off: vi.fn() } as unknown as Socket} conversationId="conv" />);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("stays quiet when that room is already open", () => {

@@ -118,6 +118,18 @@ describe("voice call", () => {
     expect(mic.stop).toHaveBeenCalled();
   });
 
+  it("releases the microphone when the call connection cannot be created", async () => {
+    const mic = microphone();
+    vi.stubGlobal("RTCPeerConnection", class { constructor() { throw new Error("bad ICE server"); } });
+    const { socket, emit } = fakeSocket();
+    render(<VoiceCall socket={socket} conversationId="conv" />);
+    fireEvent.click(screen.getByRole("button", { name: "Call" }));
+    await act(async () => { mic.grant(mic.stream); });
+    expect(mic.stop).toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalledWith("call:invite", "conv", expect.anything());
+    expect(screen.getByRole("button", { name: "Call" })).toBeInTheDocument();
+  });
+
   it("reports the moment media connects and tells the caller the call was declined", async () => {
     const mic = microphone();
     const peers: Array<{ connectionState: string; onconnectionstatechange: () => void }> = [];

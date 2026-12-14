@@ -216,8 +216,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("voice call signaling", () => {
       expect(await emit(clientSocket, "call:end", conversationId)).toBeUndefined();
     }
     expect(await emit(clientSocket, "call:invite", conversationId)).toBe("Too many calls, try again in a minute");
-    await sleep(200);
-    expect(await systemLines()).toHaveLength(5);
+    await vi.waitFor(async () => expect(await systemLines()).toHaveLength(5), { timeout: 5_000 });
   });
 
   it("stops relaying and ends the call once the bounty leaves a writable state", async () => {
@@ -263,6 +262,18 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("voice call signaling", () => {
     await sleep(200);
     expect(events.map(([event]) => event)).not.toContain("call:signal");
     expect(events.map(([event]) => event)).toContain("call:ended");
+  });
+
+  it("does not relay ICE candidates to a developer who was replaced", async () => {
+    const [clientSocket, developerSocket] = await Promise.all([joined(client), joined(developer)]);
+    const events = record(developerSocket);
+    expect(await emit(clientSocket, "call:invite", conversationId)).toBeUndefined();
+    expect(await emit(developerSocket, "call:accept", conversationId)).toBeUndefined();
+    await switchDeveloper();
+    await sleep(1_100);
+    expect(await emit(clientSocket, "call:signal", conversationId, { candidate: { candidate: "candidate:1 1 udp 1 10.0.0.1 9 typ host", sdpMid: "0" } })).toBeTruthy();
+    await sleep(200);
+    expect(events.map(([event]) => event)).not.toContain("call:signal");
   });
 
   it("ends a quiet call when the developer changes so the new developer can call", async () => {

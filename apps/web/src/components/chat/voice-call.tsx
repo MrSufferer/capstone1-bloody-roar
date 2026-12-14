@@ -11,12 +11,13 @@ const DEFAULT_ICE_SERVERS: RTCIceServer[] = [{ urls: "stun:stun.l.google.com:193
 const ICE_SERVERS = ((): RTCIceServer[] => {
   try {
     const parsed: unknown = JSON.parse(process.env.NEXT_PUBLIC_ICE_SERVERS || "null");
-    return Array.isArray(parsed) && parsed.length ? parsed : DEFAULT_ICE_SERVERS;
+    const valid = Array.isArray(parsed) && parsed.length && parsed.every((server) => typeof server?.urls === "string" || (Array.isArray(server?.urls) && server.urls.every((url: unknown) => typeof url === "string")));
+    return valid ? parsed : DEFAULT_ICE_SERVERS;
   } catch {
     return DEFAULT_ICE_SERVERS;
   }
 })();
-export const callRooms = { mounted: new Set<string>(), accept: null as { conversationId: string; until: number } | null };
+export const callRooms = { mounted: new Set<string>(), accept: null as { conversationId: string; until: number } | null, ringing: new Map<string, string>() };
 export const ACCEPT_WINDOW_MS = 45_000;
 const ENDED_REASON = { declined: "The other party declined the call.", "no-answer": "No answer." };
 type CallState = "idle" | "calling" | "ringing" | "connecting" | "live";
@@ -67,7 +68,14 @@ export function VoiceCall({ socket, conversationId }: { socket: Socket; conversa
       return null;
     }
     for (const track of stream.getAudioTracks()) track.enabled = !mutedRef.current;
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    let pc: RTCPeerConnection;
+    try {
+      pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    } catch {
+      stream.getTracks().forEach((track) => track.stop());
+      setError("Could not start the call. Check the ICE server settings.");
+      return null;
+    }
     for (const track of stream.getTracks()) pc.addTrack(track, stream);
     pc.onicecandidate = (event) => { if (event.candidate) socket.emit("call:signal", conversationId, { candidate: event.candidate.toJSON() }); };
     pc.ontrack = (event) => {
@@ -117,6 +125,11 @@ export function VoiceCall({ socket, conversationId }: { socket: Socket; conversa
 
   useEffect(() => {
     callRooms.mounted.add(conversationId);
+    const ringingFrom = callRooms.ringing.get(conversationId);
+    if (ringingFrom !== undefined) {
+      setCaller(ringingFrom);
+      setState("ringing");
+    }
     const answer = () => {
       const pending = callRooms.accept;
       if (pending?.conversationId !== conversationId) return;

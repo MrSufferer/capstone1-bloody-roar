@@ -29,6 +29,7 @@ test("E41: client calls the developer, the developer answers, the call ends with
       pages.push(page.locator('section[aria-label="Task chat"]'));
     }
     const [caller, callee] = pages as [typeof pages[number], typeof pages[number]];
+    for (const page of pages) await browserExpect(page.getByRole("button", { name: "Call", exact: true })).toBeVisible();
     await caller.getByRole("button", { name: "Call", exact: true }).click();
     await browserExpect(callee.getByRole("alert").getByText(/is calling/)).toBeVisible();
     await callee.getByRole("button", { name: "Accept", exact: true }).click();

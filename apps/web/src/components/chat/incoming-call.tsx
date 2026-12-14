@@ -20,15 +20,20 @@ export function IncomingCall() {
     if (!userId) return;
     const client = io({ withCredentials: true });
     socket.current = client;
-    client.on("call:incoming", (data: Ringing) => { if (!callRooms.mounted.has(data.conversationId)) setRinging(data); });
+    client.on("call:incoming", (data: Ringing) => {
+      callRooms.ringing.set(data.conversationId, data.callerName);
+      if (!callRooms.mounted.has(data.conversationId)) setRinging(data);
+    });
     client.on("call:ended", (data: { conversationId: string }) => {
       if (callRooms.accept?.conversationId === data.conversationId) callRooms.accept = null;
+      callRooms.ringing.delete(data.conversationId);
       setRinging((current) => current?.conversationId === data.conversationId ? null : current);
     });
     return () => {
       client.disconnect();
       socket.current = null;
       setRinging(null);
+      callRooms.ringing.clear();
     };
   }, [userId]);
 
