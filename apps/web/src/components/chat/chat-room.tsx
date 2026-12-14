@@ -232,6 +232,7 @@ export function ChatRoom({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [context, setContext] = useState<ChatContext | null>(null);
   const [contextVersion, setContextVersion] = useState(0);
+  const [contextFailed, setContextFailed] = useState(false);
 
   useEffect(() => {
     if (!user) return;
@@ -239,6 +240,7 @@ export function ChatRoom({
     void graphqlRequest<{ conversation: { canWrite: boolean; issue: ContextIssue }; issue: { id: string } | null; testCases: Array<{ title: string; isApproved: boolean }> }>(CONTEXT_QUERY, { id: conversationId, page: issueId, issueId })
       .then(({ conversation: { canWrite, issue }, issue: page, testCases }) => {
         if (!active) return;
+        setContextFailed(false);
         const submission = issue.latestSubmission;
         setContext({
           clientId: issue.clientId, status: issue.status, canWrite, canOpenIssue: Boolean(page),
@@ -247,7 +249,7 @@ export function ChatRoom({
           criteria: testCases.filter((c) => c.isApproved).map((c) => c.title),
         });
       })
-      .catch(() => undefined);
+      .catch(() => { if (active) setContextFailed(true); });
     return () => { active = false; };
   }, [conversationId, issueId, user, contextVersion]);
 
@@ -293,7 +295,7 @@ export function ChatRoom({
         }
         setConnection("ready");
         void loadPins();
-        if (joined) void loadLatest();
+        if (joined) { void loadLatest(); setContextVersion((version) => version + 1); }
         joined = true;
         if (kind === "ISSUE_WORK") client.emit("task:join", issueId, () => undefined);
       });
@@ -320,7 +322,7 @@ export function ChatRoom({
     });
 
     if (kind === "ISSUE_WORK") client.on("escrow:invalidate", () => { if (active) { void loadLatest(); void loadPins(); } });
-    client.on("conversation:changed", () => { if (active) setContextVersion((version) => version + 1); });
+    client.on("conversation:changed", () => { if (active) { setContextVersion((version) => version + 1); void loadPins(); } });
     void loadLatest();
 
     return () => {
@@ -423,7 +425,7 @@ export function ChatRoom({
   if (!user) return <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-5 text-sm text-[hsl(var(--foreground-muted))]">Connect your wallet to open task chat.</div>;
 
   const statusLabel = connection === "ready" ? "Room ready" : connection === "joining" ? "Joining room" : connection === "connecting" ? "Connecting" : "Reconnecting";
-  const locked = readOnly || context?.canWrite === false;
+  const locked = context ? !context.canWrite : readOnly;
   const conversationStarted = hasOlderMessages || messages.some((message) => message.type !== "SYSTEM");
   const criteriaCount = context && <><span className="mono">{context.criteria.length}</span> {context.criteria.length === 1 ? "criterion" : "criteria"}</>;
   const prompts = context && !locked && connection === "ready" && !secretMode && !content.trim() && !pendingFile && !conversationStarted
@@ -490,6 +492,7 @@ export function ChatRoom({
               {context.deliveryDeadline && <span>Due {new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(context.deliveryDeadline))}</span>}
               {context.canOpenIssue ? <Link href={`/issues/${issueId}?tab=overview&checks=open`} className="text-[color:var(--link)] underline-offset-2 hover:text-[color:var(--link-h)] hover:underline">{criteriaCount}</Link> : <span>{criteriaCount}</span>}
             </p>}
+            {contextFailed && <p role="alert" className="mt-1 text-xs text-[color:var(--bad)]">Could not load the bounty status.</p>}
           </div>
         </div>
         <span title="Messages are saved to the task and can only be read by its participants." className="flex items-center gap-1.5 text-xs text-[hsl(var(--foreground-muted))]"><ShieldCheck className="h-4 w-4" /> Protected chat</span>
@@ -538,9 +541,9 @@ export function ChatRoom({
                     : <a className={`mt-2 flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs underline-offset-2 hover:underline ${own ? "border-current/25 bg-current/10" : "border-[hsl(var(--border))] text-[hsl(var(--foreground))]"}`} href={message.fileUrl} target="_blank" rel="noreferrer"><FileText className="h-4 w-4 shrink-0" /><span className="min-w-0 truncate">{message.fileName || "Open attachment"}</span>{message.fileSize != null && <span className="shrink-0 opacity-75">{formatFileSize(message.fileSize)}</span>}</a>)}
                   {message.wasModified && <p className={`mt-2 flex items-center gap-1 text-[10px] ${own ? "opacity-75" : "text-[hsl(var(--warning))]"}`}><ShieldCheck className="h-3 w-3" />Sensitive details masked</p>}
                 </div>
-                {(message.pinnedById || (!readOnly && canPin && !message.isDeleted)) && <div className={`mt-1 flex items-center gap-1 px-1 text-[10px] text-[hsl(var(--foreground-muted))] ${own ? "justify-end" : ""}`}>
+                {(message.pinnedById || (!locked && canPin && !message.isDeleted)) && <div className={`mt-1 flex items-center gap-1 px-1 text-[10px] text-[hsl(var(--foreground-muted))] ${own ? "justify-end" : ""}`}>
                   {message.pinnedById && <Pin className="h-3 w-3" aria-label="Pinned" />}
-                  {!readOnly && canPin && !message.isDeleted && <button type="button" onClick={() => void togglePin(message)} className="underline-offset-2 hover:underline">{message.pinnedById ? "Unpin" : "Pin"}</button>}
+                  {!locked && canPin && !message.isDeleted && <button type="button" onClick={() => void togglePin(message)} className="underline-offset-2 hover:underline">{message.pinnedById ? "Unpin" : "Pin"}</button>}
                 </div>}
                 {!own && message.attachmentId && <FileReport attachmentId={message.attachmentId} />}
                 {own && <p className="mt-1 flex items-center justify-end gap-1 px-1 text-[10px] text-[hsl(var(--foreground-subtle))]"><Check className="h-3 w-3" />Sent</p>}
