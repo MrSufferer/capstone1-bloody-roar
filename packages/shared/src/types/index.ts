@@ -62,7 +62,7 @@ export type ServerToClientEvents = {
   "escrow:status": (data: EscrowStatusPayload) => void;
 
   // Voice call
-  "call:incoming": (data: { conversationId: string; callerName: string }) => void;
+  "call:incoming": (data: { conversationId: string; callerName: string; callId: string }) => void;
   "call:accepted": (data: { conversationId: string }) => void;
   "call:signal": (data: { conversationId: string; signal: CallSignal }) => void;
   "call:ended": (data: { conversationId: string; reason?: "declined" | "no-answer" }) => void;
@@ -80,7 +80,7 @@ export type ClientToServerEvents = {
 
   // Voice call
   "call:invite": (conversationId: string, callback?: (err?: string) => void) => void;
-  "call:accept": (conversationId: string, callback?: (err?: string) => void) => void;
+  "call:accept": (conversationId: string, callId: string, callback?: (err?: string) => void) => void;
   "call:decline": (conversationId: string, callback?: (err?: string) => void) => void;
   "call:end": (conversationId: string, callback?: (err?: string) => void) => void;
   "call:connected": (conversationId: string, callback?: (err?: string) => void) => void;

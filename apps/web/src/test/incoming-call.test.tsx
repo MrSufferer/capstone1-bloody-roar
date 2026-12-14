@@ -13,7 +13,7 @@ import { IncomingCall } from "../components/chat/incoming-call";
 import { VoiceCall, callRooms } from "../components/chat/voice-call";
 
 afterEach(() => { cleanup(); handlers.clear(); emit.mockClear(); push.mockClear(); vi.unstubAllGlobals(); callRooms.mounted.clear(); callRooms.accept = null; callRooms.ringing.clear(); });
-const ring = () => act(() => handlers.get("call:incoming")?.({ conversationId: "conv", callerName: "Client Co" }));
+const ring = () => act(() => handlers.get("call:incoming")?.({ conversationId: "conv", callerName: "Client Co", callId: "call-1" }));
 
 describe("incoming call anywhere in the app", () => {
   it("rings on any page and opens the room to answer", () => {
@@ -66,7 +66,7 @@ describe("incoming call anywhere in the app", () => {
     expect(screen.getAllByRole("button", { name: /Accept/ })).toHaveLength(1);
     act(() => { window.dispatchEvent(new Event("voice-call:accept")); });
     fireEvent.click(screen.getByRole("button", { name: /Accept/ }));
-    callRooms.accept = { conversationId: "conv", until: Date.now() + 45_000 };
+    callRooms.accept = { conversationId: "conv", callId: "call-1", until: Date.now() + 45_000 };
     act(() => { window.dispatchEvent(new Event("voice-call:accept")); });
     expect(getUserMedia).toHaveBeenCalledTimes(1);
   });
@@ -84,10 +84,24 @@ describe("incoming call anywhere in the app", () => {
     vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: () => new Promise<MediaStream>((resolve) => { grant = resolve; }) } });
     vi.stubGlobal("RTCPeerConnection", class { addTrack() {} close() {} });
     const roomEmit = vi.fn();
-    callRooms.accept = { conversationId: "conv", until: Date.now() + 45_000 };
+    callRooms.ringing.set("conv", { callerName: "Client Co", callId: "call-1" });
+    callRooms.accept = { conversationId: "conv", callId: "call-1", until: Date.now() + 45_000 };
     render(<VoiceCall socket={{ emit: roomEmit, on: vi.fn(), off: vi.fn() } as unknown as Socket} conversationId="conv" />);
     await act(async () => { grant({ getTracks: () => [track], getAudioTracks: () => [track] } as unknown as MediaStream); });
-    expect(roomEmit).toHaveBeenCalledWith("call:accept", "conv", expect.any(Function));
+    expect(roomEmit).toHaveBeenCalledWith("call:accept", "conv", "call-1", expect.any(Function));
+    expect(callRooms.accept).toBeNull();
+  });
+
+  it("answers after Accept from the banner when the room mounts under Strict Mode (US-174 review)", async () => {
+    const track = { stop: vi.fn(), enabled: true };
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn(async () => ({ getTracks: () => [track], getAudioTracks: () => [track] })) } });
+    vi.stubGlobal("RTCPeerConnection", class { addTrack() {} close() {} });
+    render(<IncomingCall />);
+    ring();
+    fireEvent.click(screen.getByRole("button", { name: /Accept/ }));
+    const roomEmit = vi.fn();
+    await act(async () => { render(<React.StrictMode><VoiceCall socket={{ emit: roomEmit, on: vi.fn(), off: vi.fn() } as unknown as Socket} conversationId="conv" /></React.StrictMode>); });
+    expect(roomEmit.mock.calls.filter(([event]) => event === "call:accept")).toEqual([["call:accept", "conv", "call-1", expect.any(Function)]]);
     expect(callRooms.accept).toBeNull();
   });
 
@@ -99,10 +113,42 @@ describe("incoming call anywhere in the app", () => {
     expect(callRooms.accept).toBeNull();
   });
 
+  it("does not answer a new call from an Accept given to an earlier one (US-174 review)", async () => {
+    const track = { stop: vi.fn(), enabled: true };
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn(async () => ({ getTracks: () => [track], getAudioTracks: () => [track] })) } });
+    vi.stubGlobal("RTCPeerConnection", class { addTrack() {} close() {} });
+    render(<IncomingCall />);
+    act(() => handlers.get("call:incoming")?.({ conversationId: "conv", callerName: "Client Co", callId: "call-a" }));
+    fireEvent.click(screen.getByRole("button", { name: /Accept/ }));
+    act(() => handlers.get("call:incoming")?.({ conversationId: "conv", callerName: "Client Co", callId: "call-b" }));
+    const roomEmit = vi.fn();
+    await act(async () => { render(<VoiceCall socket={{ emit: roomEmit, on: vi.fn(), off: vi.fn() } as unknown as Socket} conversationId="conv" />); });
+    expect(roomEmit.mock.calls.map(([event]) => event)).not.toContain("call:accept");
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Client Co is calling");
+  });
+
+  it("forgets a pending Accept when the connection drops (US-174 review)", () => {
+    render(<IncomingCall />);
+    act(() => handlers.get("call:incoming")?.({ conversationId: "conv", callerName: "Client Co", callId: "call-a" }));
+    fireEvent.click(screen.getByRole("button", { name: /Accept/ }));
+    act(() => handlers.get("disconnect")?.("transport close"));
+    expect(callRooms.accept).toBeNull();
+  });
+
+  it("drops a ringing banner when the connection drops, so a call that ended offline is not shown (US-174 review)", () => {
+    render(<IncomingCall />);
+    ring();
+    act(() => handlers.get("disconnect")?.("transport close"));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(callRooms.ringing.size).toBe(0);
+  });
+
   it("does not answer from an Accept that has expired", () => {
     vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn(() => new Promise(() => undefined)) } });
     const roomEmit = vi.fn();
-    callRooms.accept = { conversationId: "conv", until: Date.now() - 1 };
+    callRooms.ringing.set("conv", { callerName: "Client Co", callId: "call-1" });
+    callRooms.accept = { conversationId: "conv", callId: "call-1", until: Date.now() - 1 };
     render(<VoiceCall socket={{ emit: roomEmit, on: vi.fn(), off: vi.fn() } as unknown as Socket} conversationId="conv" />);
     expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
     expect(callRooms.accept).toBeNull();

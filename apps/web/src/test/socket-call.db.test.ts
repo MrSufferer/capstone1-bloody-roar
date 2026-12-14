@@ -72,13 +72,20 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("voice call signaling", () => {
     vi.unstubAllEnvs();
   });
 
+  const callIds = new WeakMap<ClientSocket, string>();
   const connect = (auth: Auth) => new Promise<ClientSocket>((resolve, reject) => {
     const socket = createClient(url, { auth: { token: auth.token }, transports: ["websocket"], forceNew: true });
     sockets.push(socket);
+    socket.on("call:incoming", (data: { callId: string }) => callIds.set(socket, data.callId));
+    socket.on("call:ended", () => callIds.delete(socket));
     socket.once("connect", () => resolve(socket));
     socket.once("connect_error", reject);
   });
   const emit = (socket: ClientSocket, event: string, ...args: unknown[]) => new Promise<string | undefined>((resolve) => socket.emit(event, ...args, resolve));
+  const accept = async (socket: ClientSocket, room = conversationId) => {
+    for (let tries = 0; !callIds.has(socket) && tries < 30; tries += 1) await sleep(10);
+    return emit(socket, "call:accept", room, callIds.get(socket) ?? "");
+  };
   const joined = async (auth: Auth, room = conversationId) => {
     const socket = await connect(auth);
     expect(await emit(socket, "conversation:join", room)).toBeUndefined();
@@ -124,7 +131,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("voice call signaling", () => {
     const events = record(late);
     await new Promise<void>((resolve) => { late.once("connect", () => resolve()); late.connect(); });
     await sleep(200);
-    expect(events).toContainEqual(["call:incoming", { conversationId, callerName: "CLIENT user" }]);
+    expect(events).toContainEqual(["call:incoming", { conversationId, callerName: "CLIENT user", callId: expect.any(String) }]);
     expect(await emit(clientSocket, "call:end", conversationId)).toBeUndefined();
     await sleep(200);
   });
@@ -154,12 +161,27 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("voice call signaling", () => {
     await sleep(200);
   });
 
+  it("refuses an Accept meant for an earlier call (US-174 review)", async () => {
+    const [clientSocket, developerSocket] = await Promise.all([joined(client), joined(developer)]);
+    expect(await emit(clientSocket, "call:invite", conversationId)).toBeUndefined();
+    for (let tries = 0; !callIds.has(developerSocket) && tries < 30; tries += 1) await sleep(10);
+    const first = callIds.get(developerSocket);
+    expect(await emit(clientSocket, "call:end", conversationId)).toBeUndefined();
+    await sleep(100);
+    expect(await emit(clientSocket, "call:invite", conversationId)).toBeUndefined();
+    const events = record(clientSocket);
+    expect(await emit(developerSocket, "call:accept", conversationId, first)).toBe("This call is no longer ringing");
+    await sleep(100);
+    expect(events.map(([event]) => event)).not.toContain("call:accepted");
+    expect(await accept(developerSocket)).toBeUndefined();
+  });
+
   it("ends the call when an admin bans one side mid-call", async () => {
     const handlers = await import("../socket/handlers");
     const [clientSocket, developerSocket] = await Promise.all([joined(client), joined(developer)]);
     const events = record(clientSocket);
     expect(await emit(clientSocket, "call:invite", conversationId)).toBeUndefined();
-    expect(await emit(developerSocket, "call:accept", conversationId)).toBeUndefined();
+    expect(await accept(developerSocket)).toBeUndefined();
     await prisma.user.update({ where: { id: developer.user.id }, data: { isBanned: true } });
     Object.assign(globalThis, { __socketIO: io });
     handlers.disconnectUserSockets(developer.user.id);
@@ -177,9 +199,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("voice call signaling", () => {
     expect(events.developer.map(([event]) => event)).toContain("call:incoming");
     expect(events.client.map(([event]) => event)).not.toContain("call:incoming");
     expect(await emit(developerSocket, "call:invite", conversationId)).toBe("You are already in a call");
-    expect(await emit(outsiderSocket, "call:accept", conversationId)).toBeTruthy();
+    expect(await accept(outsiderSocket)).toBeTruthy();
 
-    expect(await emit(developerSocket, "call:accept", conversationId)).toBeUndefined();
+    expect(await accept(developerSocket)).toBeUndefined();
     const offer = { description: { type: "offer", sdp: "v=0" } };
     expect(await emit(clientSocket, "call:signal", conversationId, offer)).toBeUndefined();
     expect(await emit(outsiderSocket, "call:signal", conversationId, offer)).toBeTruthy();
@@ -201,7 +223,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("voice call signaling", () => {
     await prisma.issue.update({ where: { id: (await prisma.conversation.findUniqueOrThrow({ where: { id: conversationId } })).issueId }, data: { status: "AWAITING_FUNDING", developerId: null } });
     const [clientSocket, developerSocket] = await Promise.all([joined(client), joined(developer)]);
     expect(await emit(clientSocket, "call:invite", conversationId)).toBeUndefined();
-    expect(await emit(developerSocket, "call:accept", conversationId)).toBeUndefined();
+    expect(await accept(developerSocket)).toBeUndefined();
     expect(await emit(clientSocket, "call:connected", conversationId)).toBeUndefined();
     expect(await emit(developerSocket, "call:end", conversationId)).toBeUndefined();
     await sleep(200);
@@ -211,7 +233,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("voice call signaling", () => {
   it("logs an accepted call that never connected without a duration", async () => {
     const [clientSocket, developerSocket] = await Promise.all([joined(client), joined(developer)]);
     expect(await emit(clientSocket, "call:invite", conversationId)).toBeUndefined();
-    expect(await emit(developerSocket, "call:accept", conversationId)).toBeUndefined();
+    expect(await accept(developerSocket)).toBeUndefined();
     expect(await emit(clientSocket, "call:end", conversationId)).toBeUndefined();
     await sleep(200);
     expect(await systemLines()).toEqual([{ content: "Voice call from CLIENT user could not connect", senderId: client.user.id }]);
@@ -236,7 +258,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("voice call signaling", () => {
     const [clientSocket, developerSocket] = await Promise.all([joined(client), joined(developer)]);
     const events = record(developerSocket);
     expect(await emit(clientSocket, "call:invite", conversationId)).toBeUndefined();
-    expect(await emit(developerSocket, "call:accept", conversationId)).toBeUndefined();
+    expect(await accept(developerSocket)).toBeUndefined();
     await prisma.issue.update({ where: { id: (await prisma.conversation.findUniqueOrThrow({ where: { id: conversationId } })).issueId }, data: { status: "COMPLETED" } });
     expect(await emit(clientSocket, "call:signal", conversationId, { description: { type: "offer", sdp: "v=0" } })).toBeTruthy();
     await sleep(200);
@@ -256,7 +278,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("voice call signaling", () => {
   it("logs a call that outlived a developer change without bringing the old developer back", async () => {
     const [clientSocket, developerSocket] = await Promise.all([joined(client), joined(developer)]);
     expect(await emit(clientSocket, "call:invite", conversationId)).toBeUndefined();
-    expect(await emit(developerSocket, "call:accept", conversationId)).toBeUndefined();
+    expect(await accept(developerSocket)).toBeUndefined();
     const next = await switchDeveloper();
     expect(await emit(clientSocket, "call:end", conversationId)).toBeUndefined();
     await sleep(200);
@@ -269,7 +291,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("voice call signaling", () => {
     const [clientSocket, developerSocket] = await Promise.all([joined(client), joined(developer)]);
     const events = record(developerSocket);
     expect(await emit(clientSocket, "call:invite", conversationId)).toBeUndefined();
-    expect(await emit(developerSocket, "call:accept", conversationId)).toBeUndefined();
+    expect(await accept(developerSocket)).toBeUndefined();
     await switchDeveloper();
     expect(await emit(clientSocket, "call:signal", conversationId, { description: { type: "offer", sdp: "v=0" } })).toBeTruthy();
     await sleep(200);
@@ -281,7 +303,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("voice call signaling", () => {
     const [clientSocket, developerSocket] = await Promise.all([joined(client), joined(developer)]);
     const events = record(developerSocket);
     expect(await emit(clientSocket, "call:invite", conversationId)).toBeUndefined();
-    expect(await emit(developerSocket, "call:accept", conversationId)).toBeUndefined();
+    expect(await accept(developerSocket)).toBeUndefined();
     expect(await emit(clientSocket, "call:signal", conversationId, { description: { type: "offer", sdp: "v=0" } })).toBeUndefined();
     await sleep(100);
     await switchDeveloper();
@@ -294,7 +316,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("voice call signaling", () => {
     const handlers = await import("../socket/handlers");
     const [clientSocket, developerSocket] = await Promise.all([joined(client), joined(developer)]);
     expect(await emit(clientSocket, "call:invite", conversationId)).toBeUndefined();
-    expect(await emit(developerSocket, "call:accept", conversationId)).toBeUndefined();
+    expect(await accept(developerSocket)).toBeUndefined();
     const next = await switchDeveloper();
     await handlers.evictIssueChat(io as never, (await prisma.conversation.findUniqueOrThrow({ where: { id: conversationId } })).issueId);
     await sleep(200);
@@ -325,7 +347,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("voice call signaling", () => {
     const [clientSocket, developerSocket] = await Promise.all([joined(client), joined(developer)]);
     const events = record(clientSocket);
     expect(await emit(clientSocket, "call:invite", conversationId)).toBeUndefined();
-    expect(await emit(developerSocket, "call:accept", conversationId)).toBeUndefined();
+    expect(await accept(developerSocket)).toBeUndefined();
     await switchDeveloper();
     vi.resetModules();
     const graphqlCopy = await import("../socket/handlers");

@@ -17,7 +17,7 @@ const ICE_SERVERS = ((): RTCIceServer[] => {
     return DEFAULT_ICE_SERVERS;
   }
 })();
-export const callRooms = { mounted: new Set<string>(), accept: null as { conversationId: string; until: number } | null, ringing: new Map<string, string>() };
+export const callRooms = { mounted: new Set<string>(), accept: null as { conversationId: string; callId: string; until: number } | null, ringing: new Map<string, { callerName: string; callId: string }>() };
 export const ACCEPT_WINDOW_MS = 45_000;
 const ENDED_REASON = { declined: "The other party declined the call.", "no-answer": "No answer." };
 type CallState = "idle" | "calling" | "ringing" | "connecting" | "live";
@@ -39,6 +39,7 @@ export function VoiceCall({ socket, conversationId }: { socket: Socket; conversa
   const session = useRef(0);
   const mutedRef = useRef(false);
   const answering = useRef(false);
+  const ringingCall = useRef("");
 
   const cleanup = useCallback(() => {
     session.current += 1;
@@ -116,12 +117,12 @@ export function VoiceCall({ socket, conversationId }: { socket: Socket; conversa
   const accept = async () => {
     if (answering.current) return;
     answering.current = true;
-    callRooms.ringing.delete(conversationId);
     setState("connecting");
     const accepted = session.current;
     if (!await openLine()) return session.current === accepted ? hangUp("call:decline") : undefined;
+    callRooms.ringing.delete(conversationId);
     if (callRooms.accept?.conversationId === conversationId) callRooms.accept = null;
-    socket.emit("call:accept", conversationId, (error?: string) => {
+    socket.emit("call:accept", conversationId, ringingCall.current, (error?: string) => {
       if (!error || session.current !== accepted) return;
       setError(error);
       cleanup();
@@ -132,14 +133,15 @@ export function VoiceCall({ socket, conversationId }: { socket: Socket; conversa
     callRooms.mounted.add(conversationId);
     const ringingFrom = callRooms.ringing.get(conversationId);
     if (ringingFrom !== undefined) {
-      setCaller(ringingFrom);
+      setCaller(ringingFrom.callerName);
+      ringingCall.current = ringingFrom.callId;
       setState("ringing");
       window.dispatchEvent(new CustomEvent("voice-call:claimed", { detail: conversationId }));
     }
     const answer = () => {
       const pending = callRooms.accept;
       if (pending?.conversationId !== conversationId) return;
-      if (Date.now() < pending.until) return void accept();
+      if (Date.now() < pending.until && pending.callId === callRooms.ringing.get(conversationId)?.callId) return void accept();
       callRooms.accept = null;
     };
     answer();
@@ -160,8 +162,9 @@ export function VoiceCall({ socket, conversationId }: { socket: Socket; conversa
         hangUp("call:end");
       });
     };
-    const onIncoming = (data: { conversationId: string; callerName: string }) => {
+    const onIncoming = (data: { conversationId: string; callerName: string; callId: string }) => {
       if (!mine(data)) return;
+      ringingCall.current = data.callId;
       if (outgoing.current) cleanup();
       setCaller(data.callerName);
       setState("ringing");

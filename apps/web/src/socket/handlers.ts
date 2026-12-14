@@ -183,7 +183,7 @@ export function registerSocketHandlers(
     log.info({ socketId: socket.id }, "Client connected");
     const connectedUser = socket.data.user;
     if (connectedUser?.id) void socket.join(`user:${connectedUser.id}`);
-    for (const [conversationId, call] of calls) if (!call.startedAt && call.calleeId === connectedUser?.id) socket.emit("call:incoming", { conversationId, callerName: call.callerName });
+    for (const [conversationId, call] of calls) if (!call.startedAt && call.calleeId === connectedUser?.id) socket.emit("call:incoming", { conversationId, callerName: call.callerName, callId: call.id });
 
     // -------------------------------------------------------------------
     // Room Management — join/leave task chat rooms
@@ -249,16 +249,17 @@ export function registerSocketHandlers(
         if (onCall(peerId)) return callback?.("The other party is already in a call");
         if (!rateLimit(`call:${user.id}`, { limit: 5, windowMs: 60_000 }).ok) return callback?.("Too many calls, try again in a minute");
         const callerName = user.name || "Anonymous";
-        calls.set(room.id, { id: randomUUID(), callerId: user.id, callerName, calleeId: peerId, callerSocket: socket.id, calleeSocket: null, startedAt: null, connectedAt: null, timer: setTimeout(() => endCall(room.id, "no-answer"), RING_MS), relay: Promise.resolve(), end: () => endCall(room.id) });
-        io.to(`user:${peerId}`).emit("call:incoming", { conversationId: room.id, callerName });
+        const callId = randomUUID();
+        calls.set(room.id, { id: callId, callerId: user.id, callerName, calleeId: peerId, callerSocket: socket.id, calleeSocket: null, startedAt: null, connectedAt: null, timer: setTimeout(() => endCall(room.id, "no-answer"), RING_MS), relay: Promise.resolve(), end: () => endCall(room.id) });
+        io.to(`user:${peerId}`).emit("call:incoming", { conversationId: room.id, callerName, callId });
         callback?.();
       } catch { callback?.("You cannot start a call in this conversation"); }
     });
-    socket.on("call:accept", async (conversationId, callback) => {
+    socket.on("call:accept", async (conversationId, callId, callback) => {
       try {
         const { user, room } = await callRoom(conversationId);
         const call = calls.get(room.id);
-        if (!call || call.calleeId !== user.id || call.startedAt) return callback?.("This call is no longer ringing");
+        if (!call || call.id !== callId || call.calleeId !== user.id || call.startedAt) return callback?.("This call is no longer ringing");
         clearTimeout(call.timer);
         Object.assign(call, { calleeSocket: socket.id, startedAt: Date.now() });
         socket.to(`user:${user.id}`).emit("call:ended", { conversationId: room.id });
