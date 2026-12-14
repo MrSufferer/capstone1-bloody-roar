@@ -12,7 +12,7 @@ const { request, session, handlers, emit } = vi.hoisted(() => ({
 }));
 vi.mock("../lib/graphql-client", async (original) => ({ ...await original<object>(), graphqlRequest: request }));
 vi.mock("../lib/store/use-auth-store", () => ({ useAuthStore: (selector: (state: typeof session) => unknown) => selector(session) }));
-vi.mock("socket.io-client", () => ({ io: () => ({ connected: true, emit, on: (event: string, handler: Handler) => handlers.set(event, handler), disconnect: vi.fn() }) }));
+vi.mock("socket.io-client", () => ({ io: () => ({ connected: true, emit, on: (event: string, handler: Handler) => handlers.set(event, handler), off: vi.fn(), disconnect: vi.fn() }) }));
 
 type Issue = { clientId: string; status: string; deliveryDeadline: string | null; escrow: { deliveryDeadline: string } | null; reservation: { deliveryDeadline: string } | null; latestSubmission: { status: string; changesRequested: boolean } | null };
 let issue: Issue;
@@ -175,6 +175,16 @@ describe("chat room context and prompts (US-172)", () => {
     await open({ kind: "APPLICATION" });
     expect((await screen.findByText("1", { selector: ".mono" })).parentElement).toHaveTextContent(/^1 criterion$/);
     expect(screen.queryByRole("link", { name: /criterion/ })).toBeNull();
+  });
+
+  it("removes the call button when the server says the work room is read-only now", async () => {
+    await open();
+    expect(await screen.findByRole("button", { name: "Call" })).toBeInTheDocument();
+    issue = { ...issue, status: "COMPLETED" };
+    canWrite = false;
+    await act(async () => { handlers.get("conversation:changed")?.(); });
+    expect(await screen.findByText(/Read-only now/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Call" })).toBeNull();
   });
 
   it("reloads the room context after a reconnect (US-194)", async () => {

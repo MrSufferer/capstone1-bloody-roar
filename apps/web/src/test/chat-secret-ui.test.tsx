@@ -12,7 +12,7 @@ const { request, session, listeners, emit } = vi.hoisted(() => ({
 vi.mock("../lib/graphql-client", async (original) => ({ ...await original<object>(), graphqlRequest: request }));
 vi.mock("../lib/store/use-auth-store", () => ({ useAuthStore: (selector: (state: typeof session) => unknown) => selector(session) }));
 vi.mock("socket.io-client", () => ({
-  io: () => ({ connected: true, emit, on: (event: string, handler: (...args: unknown[]) => void) => { listeners[event] = handler; }, disconnect: vi.fn() }),
+  io: () => ({ connected: true, emit, on: (event: string, handler: (...args: unknown[]) => void) => { listeners[event] = handler; }, off: vi.fn(), disconnect: vi.fn() }),
 }));
 
 const secretNode = { id: "s1", content: "", type: "SECRET", wasModified: false, conversationId: "conv", issueId: "issue", senderId: "client", replyToId: null, createdAt: "2026-12-12T10:00:00Z", sender: { name: "Client", avatar: null }, attachments: [] };
