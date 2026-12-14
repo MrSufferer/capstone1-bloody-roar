@@ -34,7 +34,7 @@ test("E41: client calls the developer, the developer answers, the call ends with
     await callee.getByRole("button", { name: "Accept" }).click();
     await browserExpect(caller.getByRole("button", { name: "Mute microphone" })).toBeVisible();
     await browserExpect(caller.getByRole("timer")).toHaveText(/^\d{2}:\d{2}$/);
-    await callee.getByRole("button", { name: "End" }).click();
+    await callee.getByRole("button", { name: "End", exact: true }).click();
     for (const page of [caller, callee]) await browserExpect(page.getByText(/^Voice call by .+, \d{2}:\d{2}$/)).toBeVisible();
     expect(await f.prisma.message.count({ where: { conversationId: room.id, type: "SYSTEM", content: { startsWith: "Voice call by" } } })).toBe(1);
   } finally { for (const context of contexts) await context.close(); }
