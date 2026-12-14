@@ -400,10 +400,15 @@ export function IssueDetailView({ issueId, discussion }: { issueId: string; disc
   }, [discussion, issueId]);
   useEffect(() => {
     if (checksParam !== "open" || activeTab !== "overview" || checkCounts === null) return;
-    requestAnimationFrame(() => document.getElementById("test-case-heading")?.focus());
-    const url = new URL(window.location.href);
-    url.searchParams.delete("checks");
-    window.history.replaceState(window.history.state, "", url);
+    const frame = requestAnimationFrame(() => {
+      const heading = document.getElementById("test-case-heading");
+      if (!heading) return;
+      heading.focus();
+      const url = new URL(window.location.href);
+      url.searchParams.delete("checks");
+      window.history.replaceState(window.history.state, "", url);
+    });
+    return () => cancelAnimationFrame(frame);
   }, [checksParam, activeTab, checkCounts]);
   useEffect(() => {
     if (isEditing && activeTab === "overview") {

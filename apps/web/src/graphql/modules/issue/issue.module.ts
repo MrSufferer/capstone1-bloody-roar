@@ -27,6 +27,7 @@ import { detectSimilarIssuesInBackground } from "../../../lib/services/similar-i
 import { UserRef } from "../user/user.module";
 import { AttachmentRef } from "../chat/chat.module";
 import { z } from "zod";
+import { notifyIssueAccessChanged } from "../../../socket/handlers";
 import {
   ISSUE_CATEGORIES,
   ISSUE_STATUSES,
@@ -864,6 +865,7 @@ builder.mutationField("cancelIssue", (t) =>
       });
 
       if (!result) return null;
+      notifyIssueAccessChanged(result.issue.id);
 
       await Promise.all(
         result.pendingApplicantIds.map((devId) =>
