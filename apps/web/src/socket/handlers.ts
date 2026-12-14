@@ -183,6 +183,7 @@ export function registerSocketHandlers(
     log.info({ socketId: socket.id }, "Client connected");
     const connectedUser = socket.data.user;
     if (connectedUser?.id) void socket.join(`user:${connectedUser.id}`);
+    for (const [conversationId, call] of calls) if (!call.startedAt && call.calleeId === connectedUser?.id) socket.emit("call:incoming", { conversationId, callerName: call.callerName });
 
     // -------------------------------------------------------------------
     // Room Management — join/leave task chat rooms

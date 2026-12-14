@@ -116,6 +116,19 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("voice call signaling", () => {
     expect(await emit(developerSocket, "call:invite", rejectedRoom.id)).toBeTruthy();
   });
 
+  it("rings a callee who connects while the call is already ringing", async () => {
+    const clientSocket = await joined(client);
+    expect(await emit(clientSocket, "call:invite", conversationId)).toBeUndefined();
+    const late = createClient(url, { auth: { token: developer.token }, transports: ["websocket"], forceNew: true, autoConnect: false });
+    sockets.push(late);
+    const events = record(late);
+    await new Promise<void>((resolve) => { late.once("connect", () => resolve()); late.connect(); });
+    await sleep(200);
+    expect(events).toContainEqual(["call:incoming", { conversationId, callerName: "CLIENT user" }]);
+    expect(await emit(clientSocket, "call:end", conversationId)).toBeUndefined();
+    await sleep(200);
+  });
+
   it("allows calls in a disputed room without telling the admin watching it", async () => {
     await prisma.issue.update({ where: { id: (await prisma.conversation.findUniqueOrThrow({ where: { id: conversationId } })).issueId }, data: { status: "DISPUTED" } });
     const adminSocket = await joined(await signIn("ADMIN"));
