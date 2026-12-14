@@ -2,6 +2,7 @@ import React from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatRoom } from "../components/chat/chat-room";
+import { useToastStore } from "../lib/toast";
 
 const { request, session, listeners, emit } = vi.hoisted(() => ({
   request: vi.fn(),
@@ -27,13 +28,15 @@ const node = (id: string, content: string, pinnedById: string | null = null) => 
 
 afterEach(() => { cleanup(); request.mockReset(); emit.mockReset(); });
 
-type RoomOptions = { pinned?: unknown[]; canPin?: boolean; older?: unknown[] };
-const page = (nodes: unknown[], hasNextPage = false) => ({ messages: { edges: nodes.map((n, index) => ({ cursor: String(index), node: n })), pageInfo: { hasNextPage, startCursor: hasNextPage ? "older" : null } } });
+type RoomOptions = { pinned?: unknown[]; canPin?: boolean; older?: unknown[]; failCanPin?: boolean; noCursor?: boolean };
+const page = (nodes: unknown[], hasNextPage = false, cursor: string | null = "older") => ({ messages: { edges: nodes.map((n, index) => ({ cursor: String(index), node: n })), pageInfo: { hasNextPage, startCursor: hasNextPage ? cursor : null } } });
 
 async function renderRoom(nodes: unknown[], props: { readOnly?: boolean } = {}, options: RoomOptions = {}) {
   request.mockImplementation(async (query: string, variables?: { after?: string | null }) => {
-    if (query.includes("TaskMessages")) return variables?.after === "older" ? page(options.older ?? []) : page(nodes, Boolean(options.older));
-    if (query.includes("PinnedMessages")) return { canPinMessages: options.canPin ?? true, pinnedMessages: options.pinned ?? [] };
+    if (options.failCanPin && query.includes("canPinMessages")) throw new Error("canPinMessages failed");
+    if (query.includes("TaskMessages")) return variables?.after === "older" ? page(options.older ?? []) : page(nodes, Boolean(options.older), options.noCursor ? null : "older");
+    if (query.includes("CanPinMessages")) return { canPinMessages: options.canPin ?? true };
+    if (query.includes("PinnedMessages")) return { canPinMessages: options.canPin ?? true, pinnedMessages: options.pinned ?? nodes.filter((n) => (n as { pinnedById: string | null }).pinnedById) };
     if (query.includes("unpinMessage")) return { unpinMessage: { pinnedById: null } };
     if (query.includes("pinMessage")) return { pinMessage: { pinnedById: "dev" } };
     return {};
@@ -152,5 +155,154 @@ describe("pinned chat messages (US-173)", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Pinned \(1\)/ }));
     expect(screen.getByRole("button", { name: "Secret" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Attachment" })).toBeNull();
+  });
+});
+
+describe("pin follow-ups (US-193)", () => {
+  const old = () => node("m1", "Old agreement", "client");
+  const olderCalls = () => request.mock.calls.filter(([, variables]) => (variables as { after?: string } | undefined)?.after === "older").length;
+  const openPin = async (name: RegExp) => {
+    if (!screen.queryByRole("button", { name })) fireEvent.click(await screen.findByRole("button", { name: /Pinned \(1\)/ }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name })); });
+  };
+  const reconnect = () => act(async () => { listeners.disconnect?.(); listeners.connect?.(); });
+
+  it("keeps loaded older history after a reconnect", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    await renderRoom([node("m9", "Latest note")], {}, { pinned: [old()], older: [old()] });
+    await openPin(/Old agreement/);
+    expect(document.getElementById("message-m1")).not.toBeNull();
+    await reconnect();
+    expect(document.getElementById("message-m1")).not.toBeNull();
+  });
+
+  it("still jumps to an old pin when a reconnect lands mid-load", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    await renderRoom([node("m9", "Latest note")], {}, { pinned: [old()], older: [old()] });
+    const base = request.getMockImplementation()!;
+    let respond: (value: unknown) => void = () => undefined;
+    request.mockImplementation((query: string, variables?: { after?: string | null }) => variables?.after === "older" ? new Promise((resolve) => { respond = resolve; }) : base(query, variables));
+    await openPin(/Old agreement/);
+    await reconnect();
+    await act(async () => { respond(page([old()])); });
+    expect(scroll).toHaveBeenCalled();
+  });
+
+  it("keeps a live unpin that lands while messages and pins reload", async () => {
+    await renderRoom([node("m1", "Old deal", "client")], {}, { pinned: [node("m1", "Old deal", "client")] });
+    const base = request.getMockImplementation()!;
+    const pending: Array<() => void> = [];
+    request.mockImplementation((query: string, variables?: unknown) => new Promise((resolve) => { pending.push(() => resolve(base(query, variables))); }));
+    await reconnect();
+    live("m1", "Old deal");
+    await act(async () => { pending.splice(0).forEach((release) => release()); });
+    expect(screen.queryByRole("button", { name: /Pinned/ })).toBeNull();
+  });
+
+  it("applies the pin result when the live broadcast never comes", async () => {
+    await renderRoom([node("m1", "Two more days")]);
+    await act(async () => { fireEvent.click(within(await article("Two more days")).getByRole("button", { name: "Pin" })); });
+    expect(within(await article("Two more days")).getByRole("button", { name: "Unpin" })).toBeInTheDocument();
+  });
+
+  it("stops jumping when older history fails and retries on the next click", async () => {
+    await renderRoom([node("m9", "Latest note")], {}, { pinned: [old()], older: [old()] });
+    const base = request.getMockImplementation()!;
+    request.mockImplementation(async (query: string, variables?: { after?: string | null }) => {
+      if (variables?.after === "older") throw new Error("Network down");
+      return base(query, variables);
+    });
+    await openPin(/Old agreement/);
+    expect(olderCalls()).toBe(1);
+    await openPin(/Old agreement/);
+    expect(olderCalls()).toBe(2);
+  });
+
+  it("gives up on a jump when there is no cursor for older history", async () => {
+    useToastStore.setState({ items: [] });
+    await renderRoom([node("m9", "Latest note")], {}, { pinned: [old()], older: [old()], noCursor: true });
+    await openPin(/Old agreement/);
+    expect(useToastStore.getState().items.map((item) => item.message)).toContain("Could not find that pinned message in the history.");
+  });
+
+  it("still lists pins when the pin permission check fails", async () => {
+    await renderRoom([node("m9", "Latest note")], {}, { pinned: [old()], failCanPin: true });
+    expect(await screen.findByRole("button", { name: /Pinned \(1\)/ })).toBeInTheDocument();
+  });
+
+  const hold = () => {
+    const base = request.getMockImplementation()!;
+    const pending: Array<() => void> = [];
+    request.mockImplementation((query: string, variables?: unknown) => query.includes("mutation") ? base(query, variables) : new Promise((resolve) => { pending.push(() => resolve(base(query, variables))); }));
+    return () => act(async () => { pending.splice(0).forEach((release) => release()); });
+  };
+  const serve = (latest: unknown[], pinned: unknown[], older: unknown[]) => request.mockImplementation(async (query: string, variables?: { after?: string | null }) => {
+    if (query.includes("TaskMessages")) return variables?.after === "older" ? page(older) : page(latest, true);
+    if (query.includes("CanPinMessages")) return { canPinMessages: true };
+    if (query.includes("PinnedMessages")) return { pinnedMessages: pinned };
+    return {};
+  });
+
+  it("drops an old pin that was unpinned while offline", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    await renderRoom([node("m9", "Latest note")], {}, { pinned: [old()], older: [old()] });
+    await openPin(/Old agreement/);
+    serve([node("m9", "Latest note")], [], [node("m1", "Old agreement")]);
+    await reconnect();
+    expect(screen.queryByRole("button", { name: /Pinned/ })).toBeNull();
+    expect(within(await article("Old agreement")).getByRole("button", { name: "Pin" })).toBeInTheDocument();
+  });
+
+  it("shows an old message pinned while offline", async () => {
+    await renderRoom([node("m9", "Latest note")], {}, { older: [node("m1", "Old agreement")] });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Load earlier messages/ })); });
+    expect(screen.queryByRole("button", { name: /Pinned/ })).toBeNull();
+    serve([node("m9", "Latest note")], [old()], [old()]);
+    await reconnect();
+    expect(screen.getByRole("button", { name: /Pinned \(1\)/ })).toBeInTheDocument();
+    expect(within(await article("Old agreement")).getByRole("button", { name: "Unpin" })).toBeInTheDocument();
+  });
+
+  it("keeps a pin made while a reload is in flight and the broadcast never comes", async () => {
+    await renderRoom([node("m1", "Two more days")]);
+    const release = hold();
+    await reconnect();
+    await act(async () => { fireEvent.click(within(await article("Two more days")).getByRole("button", { name: "Pin" })); });
+    await release();
+    expect(screen.getByRole("button", { name: /Pinned \(1\)/ })).toBeInTheDocument();
+    expect(within(await article("Two more days")).getByRole("button", { name: "Unpin" })).toBeInTheDocument();
+  });
+
+  it("keeps an unpin made while a reload is in flight and the broadcast never comes", async () => {
+    await renderRoom([node("m1", "Two more days", "client")]);
+    const release = hold();
+    await reconnect();
+    await act(async () => { fireEvent.click(within(await article("Two more days")).getByRole("button", { name: "Unpin" })); });
+    await release();
+    expect(screen.queryByRole("button", { name: /Pinned/ })).toBeNull();
+    expect(within(await article("Two more days")).getByRole("button", { name: "Pin" })).toBeInTheDocument();
+  });
+
+  it("fills every message missed offline when more than a page arrived", async () => {
+    const seq = (index: number) => ({ ...node("x", `Line ${index}`), id: `n${String(index).padStart(3, "0")}`, createdAt: new Date(Date.UTC(2026, 11, 5, 10, index)).toISOString() });
+    const serveRange = (count: number) => request.mockImplementation(async (query: string, variables?: { after?: string | null }) => {
+      if (!query.includes("TaskMessages")) return query.includes("CanPinMessages") ? { canPinMessages: true } : query.includes("PinnedMessages") ? { pinnedMessages: [] } : {};
+      const end = variables?.after ? Number(variables.after) : count, start = Math.max(0, end - 50);
+      const nodes = Array.from({ length: end - start }, (_, offset) => seq(start + offset + 1));
+      return { messages: { edges: nodes.map((n) => ({ cursor: n.id, node: n })), pageInfo: { hasNextPage: start > 0, startCursor: start > 0 ? String(start) : null } } };
+    });
+    await renderRoom([]);
+    serveRange(30);
+    await act(async () => { listeners.disconnect?.(); });
+    cleanup();
+    await act(async () => { render(<ChatRoom issueId="issue" conversationId="conv" kind="ISSUE_WORK" />); });
+    await act(async () => { listeners.connect?.(); });
+    expect(document.querySelectorAll("[id^='message-n']")).toHaveLength(30);
+    serveRange(110);
+    await reconnect();
+    const ids = [...document.querySelectorAll("[id^='message-n']")].map((element) => element.id);
+    expect(ids).toHaveLength(110);
+    expect(new Set(ids).size).toBe(110);
   });
 });
