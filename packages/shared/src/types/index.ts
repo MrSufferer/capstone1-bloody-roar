@@ -53,6 +53,7 @@ export type ServerToClientEvents = {
   // Chat
   "message:new": (data: ChatMessagePayload) => void;
   "message:modified": (data: ChatMessagePayload) => void; // AI Guard modified
+  "conversation:changed": () => void;
 
   // Notifications
   "notification:new": (data: NotificationPayload) => void;
@@ -95,7 +96,7 @@ export interface ChatMessagePayload {
   conversationId?: string;
   id: string;
   content: string;
-  type: "TEXT" | "FILE" | "SYSTEM";
+  type: "TEXT" | "FILE" | "SYSTEM" | "SECRET";
   senderId: string;
   senderName?: string;
   senderAvatar?: string;
@@ -106,6 +107,8 @@ export interface ChatMessagePayload {
   fileName?: string;
   fileSize?: number;
   fileMime?: string;
+  pinnedById?: string;
+  isDeleted?: boolean;
   replyToId?: string;
   createdAt: string;
 }
@@ -113,7 +116,7 @@ export interface ChatMessagePayload {
 export interface SendMessagePayload {
   conversationId?: string;
   content: string;
-  type: "TEXT" | "FILE";
+  type: "TEXT" | "FILE" | "SECRET";
   issueId: string;
   clientMessageId?: string;
   replyToId?: string;
