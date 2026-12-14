@@ -38,10 +38,12 @@ export function VoiceCall({ socket, conversationId }: { socket: Socket; conversa
   const call = useRef<ActiveCall | null>(null);
   const session = useRef(0);
   const mutedRef = useRef(false);
+  const answering = useRef(false);
 
   const cleanup = useCallback(() => {
     session.current += 1;
     outgoing.current = false;
+    answering.current = false;
     call.current?.stream.getTracks().forEach((track) => track.stop());
     call.current?.pc.close();
     call.current = null;
@@ -112,6 +114,9 @@ export function VoiceCall({ socket, conversationId }: { socket: Socket; conversa
   };
 
   const accept = async () => {
+    if (answering.current) return;
+    answering.current = true;
+    callRooms.ringing.delete(conversationId);
     setState("connecting");
     const accepted = session.current;
     if (!await openLine()) return session.current === accepted ? hangUp("call:decline") : undefined;
@@ -129,6 +134,7 @@ export function VoiceCall({ socket, conversationId }: { socket: Socket; conversa
     if (ringingFrom !== undefined) {
       setCaller(ringingFrom);
       setState("ringing");
+      window.dispatchEvent(new CustomEvent("voice-call:claimed", { detail: conversationId }));
     }
     const answer = () => {
       const pending = callRooms.accept;

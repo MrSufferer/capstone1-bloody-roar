@@ -56,6 +56,21 @@ describe("incoming call anywhere in the app", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("hides the banner once the room shows the ringing call and opens the microphone only once", async () => {
+    const getUserMedia = vi.fn(() => new Promise<MediaStream>(() => undefined));
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+    render(<IncomingCall />);
+    ring();
+    render(<VoiceCall socket={{ emit: vi.fn(), on: vi.fn(), off: vi.fn() } as unknown as Socket} conversationId="conv" />);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getAllByRole("button", { name: /Accept/ })).toHaveLength(1);
+    act(() => { window.dispatchEvent(new Event("voice-call:accept")); });
+    fireEvent.click(screen.getByRole("button", { name: /Accept/ }));
+    callRooms.accept = { conversationId: "conv", until: Date.now() + 45_000 };
+    act(() => { window.dispatchEvent(new Event("voice-call:accept")); });
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+  });
+
   it("stays quiet when that room is already open", () => {
     callRooms.mounted.add("conv");
     render(<IncomingCall />);

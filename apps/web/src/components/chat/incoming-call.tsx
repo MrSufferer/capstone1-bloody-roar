@@ -29,7 +29,10 @@ export function IncomingCall() {
       callRooms.ringing.delete(data.conversationId);
       setRinging((current) => current?.conversationId === data.conversationId ? null : current);
     });
+    const claimed = (event: Event) => setRinging((current) => current?.conversationId === (event as CustomEvent<string>).detail ? null : current);
+    window.addEventListener("voice-call:claimed", claimed);
     return () => {
+      window.removeEventListener("voice-call:claimed", claimed);
       client.disconnect();
       socket.current = null;
       setRinging(null);

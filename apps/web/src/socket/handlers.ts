@@ -41,7 +41,7 @@ type RoomServer = {
 
 type ActiveCall = {
   id: string; callerId: string; callerName: string; calleeId: string;
-  callerSocket: string; calleeSocket: string | null; startedAt: number | null; connectedAt: number | null; timer: ReturnType<typeof setTimeout>; relay: Promise<void>; checkedUntil: number; end: () => void;
+  callerSocket: string; calleeSocket: string | null; startedAt: number | null; connectedAt: number | null; timer: ReturnType<typeof setTimeout>; relay: Promise<void>; end: () => void;
 };
 const callStore = globalThis as typeof globalThis & { __voiceCalls?: Map<string, ActiveCall> };
 const calls = (callStore.__voiceCalls ??= new Map<string, ActiveCall>());
@@ -248,7 +248,7 @@ export function registerSocketHandlers(
         if (onCall(peerId)) return callback?.("The other party is already in a call");
         if (!rateLimit(`call:${user.id}`, { limit: 5, windowMs: 60_000 }).ok) return callback?.("Too many calls, try again in a minute");
         const callerName = user.name || "Anonymous";
-        calls.set(room.id, { id: randomUUID(), callerId: user.id, callerName, calleeId: peerId, callerSocket: socket.id, calleeSocket: null, startedAt: null, connectedAt: null, timer: setTimeout(() => endCall(room.id, "no-answer"), RING_MS), relay: Promise.resolve(), checkedUntil: 0, end: () => endCall(room.id) });
+        calls.set(room.id, { id: randomUUID(), callerId: user.id, callerName, calleeId: peerId, callerSocket: socket.id, calleeSocket: null, startedAt: null, connectedAt: null, timer: setTimeout(() => endCall(room.id, "no-answer"), RING_MS), relay: Promise.resolve(), end: () => endCall(room.id) });
         io.to(`user:${peerId}`).emit("call:incoming", { conversationId: room.id, callerName });
         callback?.();
       } catch { callback?.("You cannot start a call in this conversation"); }
@@ -283,8 +283,7 @@ export function registerSocketHandlers(
       if (!call || !peer || !CallSignalSchema.safeParse(signal).success) return callback?.("There is no call to signal");
       call.relay = call.relay.then(async () => {
         const peerUser = socket.id === call.callerSocket ? call.calleeId : call.callerId;
-        const allowed = (!signal.description && Date.now() < call.checkedUntil) || await callRoom(conversationId).then(({ peerId }) => peerId === peerUser, () => false);
-        if (allowed) call.checkedUntil = Date.now() + 1_000;
+        const allowed = await callRoom(conversationId).then(({ peerId }) => peerId === peerUser, () => false);
         if (calls.get(conversationId) !== call) return callback?.("There is no call to signal");
         if (!allowed) { endCall(conversationId); return callback?.("This call is no longer allowed"); }
         io.to(peer).emit("call:signal", { conversationId, signal });
