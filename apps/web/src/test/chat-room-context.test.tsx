@@ -153,6 +153,23 @@ describe("chat room context and prompts (US-172)", () => {
     expect(screen.queryByRole("group", { name: "Suggested questions" })).toBeNull();
   });
 
+  it("ignores the page's read-only reason when the room locks live after loading", async () => {
+    issue = { ...issue, status: "OPEN", escrow: null };
+    await open({ kind: "APPLICATION", readOnlyReason: "You can read this room but cannot post in it." });
+    expect(await screen.findByText("Open")).toBeInTheDocument();
+    issue = { ...issue, status: "AWAITING_FUNDING" };
+    canWrite = false;
+    await act(async () => { handlers.get("conversation:changed")?.(); });
+    expect(await screen.findByText("Awaiting funding")).toBeInTheDocument();
+    expect(screen.getByText(/Read-only now/)).toBeInTheDocument();
+    expect(screen.queryByText("You can read this room but cannot post in it.")).toBeNull();
+  });
+
+  it("shows the page's read-only reason when the page itself locks the room", async () => {
+    await open({ readOnly: true, readOnlyReason: "This bounty is complete. The room is kept as a read-only record." });
+    expect(await screen.findByText("This bounty is complete. The room is kept as a read-only record.")).toBeInTheDocument();
+  });
+
   it("keeps the criteria count but drops the link when the bounty page is hidden from you", async () => {
     pageVisible = false;
     await open({ kind: "APPLICATION" });
