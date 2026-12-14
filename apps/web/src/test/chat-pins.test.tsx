@@ -145,4 +145,12 @@ describe("pinned chat messages (US-173)", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Pinned \(1\)/ }));
     expect(screen.getByRole("button", { name: "invoice.pdf" })).toBeInTheDocument();
   });
+
+  it("names a pinned secret without revealing it", async () => {
+    const secret = { ...node("m1", "", "client"), type: "SECRET" };
+    await renderRoom([secret], {}, { pinned: [secret] });
+    fireEvent.click(await screen.findByRole("button", { name: /Pinned \(1\)/ }));
+    expect(screen.getByRole("button", { name: "Secret" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Attachment" })).toBeNull();
+  });
 });
