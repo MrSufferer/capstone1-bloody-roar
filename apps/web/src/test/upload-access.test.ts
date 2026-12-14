@@ -62,10 +62,10 @@ describe("attachment download rules by purpose", () => {
   });
 
   it("lets everyone download evidence of a public credential, and only the uploader and admins otherwise", async () => {
-    state.attachment = { ...attachment("CREDENTIAL", {}), credential: { evidencePublic: true } };
+    state.attachment = { ...attachment("CREDENTIAL", {}), credential: { evidencePublic: true, status: "SELF_REPORTED" } };
     for (const who of Object.keys(people) as Who[]) expect(await download(who)).toBe(200);
 
-    for (const credential of [null, { evidencePublic: false }]) {
+    for (const credential of [null, { evidencePublic: false, status: "SELF_REPORTED" }, { evidencePublic: true, status: "REJECTED" }, { evidencePublic: true, status: "REVOKED" }]) {
       state.attachment = { ...attachment("CREDENTIAL", {}), credential };
       expect(await download("guest")).toBe(401);
       expect(await download("outsider")).toBe(403);

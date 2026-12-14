@@ -23,7 +23,7 @@ const EvidenceFile = builder.objectRef<Attachment>("CredentialEvidenceFile").imp
 });
 
 const evidenceVisible = (credential: Credential, ctx: GraphQLContext) =>
-  credential.evidencePublic || ctx.user?.id === credential.developerId;
+  (credential.evidencePublic && publicCredentialStatuses.includes(credential.status)) || ctx.user?.id === credential.developerId;
 
 export const CredentialRef = builder.objectRef<Credential>("Credential").implement({
   fields: (t) => ({
@@ -60,7 +60,7 @@ const DeleteCredentialPayload = builder.objectRef<{ id: string; profileScore: nu
   }),
 });
 
-export const publicCredentialStatuses = [CredentialStatus.SELF_REPORTED, CredentialStatus.VERIFIED];
+export const publicCredentialStatuses: CredentialStatus[] = [CredentialStatus.SELF_REPORTED, CredentialStatus.VERIFIED];
 
 export async function profileScore(db: Pick<Prisma.TransactionClient, "credential">, developerId: string) {
   const count = await db.credential.count({ where: { developerId, status: { in: publicCredentialStatuses } } });
@@ -149,6 +149,7 @@ builder.mutationFields((t) => {
           where,
           data: {
             ...data,
+            evidencePublic: current.evidencePublic || current.evidenceUrl !== data.evidenceUrl || current.attachmentId !== data.attachmentId,
             ...(current.status === "VERIFIED" && { status: "SELF_REPORTED", reviewedById: null, reviewedAt: null }),
           },
         }).catch(credentialWriteError);

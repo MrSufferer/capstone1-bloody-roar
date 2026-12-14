@@ -161,6 +161,8 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("self-reported credentials", () 
     expect((await as(owner, privateProfile, { id: owner.id })).data?.user).toHaveProperty("credentials.length", 3);
     const edit = (id: string, url: string) => as(owner, update, { id, title: data.title, url });
     expect((await edit(verified.id, "https://example.com/old")).data?.updateCredential).toMatchObject({ status: "VERIFIED" });
+    await as(owner, update, { id: verified.id, title: "Cloud Developer II", url: "https://example.com/old" });
+    expect((await as(null, profile, { id: owner.id })).data?.user).toMatchObject({ credentials: [{ id: verified.id, evidenceUrl: null }] });
     expect((await edit(verified.id, "https://example.com/new")).data?.updateCredential).toMatchObject({ status: "SELF_REPORTED" });
     expect((await edit(rejected.id, "https://example.com/rejected")).data?.updateCredential).toMatchObject({ status: "REJECTED" });
     expect((await edit(revoked.id, "https://example.com/revoked")).data?.updateCredential).toMatchObject({ status: "REVOKED" });
